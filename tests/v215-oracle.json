@@ -1,0 +1,2534 @@
+{
+  "damageView": {
+    "team": "阵容3",
+    "enemyCount": 5,
+    "target": "敌3",
+    "targetNotes": null,
+    "r3_角色": [
+      "梨緒",
+      "アナ",
+      "ルヴィネ",
+      "ネーゼマイン《悪戯》",
+      "メルエル《極光》"
+    ],
+    "r4_卡面": [
+      "霹靂の射手",
+      "賀正ウェルカム",
+      "新たなる女神の器",
+      "アビストリガー",
+      "サーヴァントノヴァ"
+    ],
+    "r5_攻击设置": [
+      null,
+      "攻击目标",
+      "敌3",
+      "目标ノーツ",
+      null
+    ],
+    "r6_是否出手": [
+      "否",
+      "否",
+      "是",
+      "是",
+      "是"
+    ],
+    "r7_技能": [
+      "仅普攻",
+      "EX2",
+      "EX2+（强化）",
+      "EX2+",
+      "EX2+（强化）"
+    ],
+    "r8_RUSH": [
+      101,
+      101,
+      101,
+      101,
+      101
+    ],
+    "r9_暴击": [
+      "是",
+      "是",
+      "是",
+      "是",
+      "是"
+    ],
+    "r10_属性相性": [
+      "有利",
+      "有利",
+      "有利",
+      "有利",
+      "有利"
+    ],
+    "r11_敌人眩晕": [
+      "是",
+      "是",
+      "是",
+      "是",
+      "是"
+    ],
+    "r12_ATK 倍率": [
+      "23385%",
+      "23385%",
+      "23685%",
+      "23385%",
+      "25505%"
+    ],
+    "r13_技能期望伤害": [
+      0,
+      0,
+      705022771778,
+      0,
+      965570661751
+    ],
+    "r14_普攻期望伤害": [
+      0,
+      0,
+      16786256471,
+      2283798658,
+      22586448229
+    ],
+    "r15_技能最小伤害": [
+      0,
+      0,
+      701515195799,
+      0,
+      960766827613
+    ],
+    "r16_技能最大伤害": [
+      0,
+      0,
+      708530347757,
+      0,
+      970374495889
+    ],
+    "r17_技能期望合计": [
+      1670593433529,
+      null,
+      null,
+      null,
+      null
+    ],
+    "r18_合击（ユニゾンアタック）": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "r19_合击专用增幅%": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "r20_领队列号": [
+      "ネーゼマイン《悪戯》",
+      "合击 RUSH",
+      101,
+      "参与人数",
+      3
+    ],
+    "r21_合击期望伤害": [
+      925738110,
+      null,
+      null,
+      null,
+      null
+    ],
+    "r22_合击最小／最大": [
+      921132445,
+      null,
+      "～",
+      930343770,
+      null
+    ],
+    "r23_高级设置  ＋": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "r24_基础 ATK": [
+      2000,
+      2400,
+      6107,
+      2600,
+      6359
+    ],
+    "r25_自身 HP": [
+      12175,
+      38648,
+      16761,
+      11557,
+      14484
+    ],
+    "r26_自身 ATK 加成%": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "r27_蓄力": [
+      "无",
+      "无",
+      "无",
+      "无",
+      "无"
+    ],
+    "r28_固有／爆裂等级": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "r29_追加攻击次数": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "r30_超额治疗量%": [
+      200,
+      200,
+      200,
+      200,
+      200
+    ],
+    "r31_消耗 EX 槽": [
+      500,
+      500,
+      500,
+      500,
+      500
+    ],
+    "r32_倍率成长次数": [
+      3,
+      3,
+      3,
+      3,
+      3
+    ],
+    "r33_特殊附魔": [
+      "无",
+      "无",
+      "眩晕",
+      "无",
+      "眩晕"
+    ],
+    "r34_附魔数值%": [
+      50,
+      50,
+      50,
+      50,
+      50
+    ],
+    "r35_敌方机制减伤%": [
+      100,
+      50,
+      0,
+      50,
+      0
+    ],
+    "r36_敌方减伤%": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "r37_角色站位": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "r38_敌人数覆盖": [
+      5,
+      5,
+      5,
+      5,
+      5
+    ],
+    "r39_计算明细  ＋": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "r40_查看敌人": [
+      "敌1",
+      "敌2",
+      "敌3",
+      "敌4",
+      "敌5"
+    ],
+    "r41_有效 ATK": [
+      467700,
+      561240,
+      1446443,
+      608010,
+      1621863
+    ],
+    "r42_每击倍率%": [
+      0,
+      0,
+      840,
+      0,
+      855
+    ],
+    "r43_攻击次数": [
+      0,
+      0,
+      1,
+      0,
+      1
+    ],
+    "r44_命中敌人数": [
+      0,
+      0,
+      5,
+      5,
+      5
+    ],
+    "r45_RUSH 倍率%": [
+      670,
+      670,
+      670,
+      670,
+      670
+    ],
+    "r46_暴击倍率%": [
+      1790,
+      1790,
+      1790,
+      1790,
+      1790
+    ],
+    "r47_属性倍率%": [
+      212,
+      212,
+      262,
+      212,
+      262
+    ],
+    "r48_眩晕倍率%": [
+      200,
+      200,
+      250,
+      200,
+      300
+    ],
+    "r49_BOOST 倍率%": [
+      100,
+      100,
+      100,
+      100,
+      100
+    ],
+    "r50_独立乘区%": [
+      100,
+      100,
+      100,
+      100,
+      100
+    ],
+    "r51_该敌标记%": [
+      50,
+      50,
+      50,
+      50,
+      50
+    ],
+    "r52_该敌易伤%": [
+      880,
+      880,
+      880,
+      880,
+      880
+    ],
+    "r53_该敌期望伤害": [
+      0,
+      0,
+      141004554356,
+      0,
+      193114132351
+    ],
+    "r54_攻击属性": [
+      "雷",
+      "炎",
+      "光",
+      "闇",
+      "光"
+    ],
+    "r55_种族／技能校验": [
+      "人間",
+      "神族",
+      "神族",
+      "人間、神族",
+      "神族、魔族"
+    ],
+    "r56_攻击范围": [
+      "无",
+      "无",
+      "全体",
+      "全体",
+      "全体"
+    ],
+    "r57_合击逐敌设置  ＋": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "r58_None": [
+      "敌1",
+      "敌2",
+      "敌3",
+      "敌4",
+      "敌5"
+    ],
+    "r59_属性相性": [
+      "跟随领队",
+      "跟随领队",
+      "跟随领队",
+      "跟随领队",
+      "跟随领队"
+    ],
+    "r60_眩晕状态": [
+      "跟随领队",
+      "跟随领队",
+      "跟随领队",
+      "跟随领队",
+      "跟随领队"
+    ],
+    "r61_机制减伤覆盖%": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "r62_领队适用标记%": [
+      50,
+      50,
+      50,
+      50,
+      50
+    ],
+    "r63_领队适用易伤%": [
+      880,
+      880,
+      880,
+      880,
+      880
+    ],
+    "r64_该敌合击期望": [
+      185147622,
+      185147622,
+      185147622,
+      185147622,
+      185147622
+    ]
+  },
+  "damageModel": {
+    "r5_角色": [
+      null,
+      "梨緒",
+      "アナ",
+      "ルヴィネ",
+      "ネーゼマイン《悪戯》",
+      "メルエル《極光》"
+    ],
+    "r6_卡面": [
+      null,
+      "霹靂の射手",
+      "賀正ウェルカム",
+      "新たなる女神の器",
+      "アビストリガー",
+      "サーヴァントノヴァ"
+    ],
+    "r7_基础 ATK": [
+      null,
+      2000,
+      2400,
+      6107,
+      2600,
+      6359
+    ],
+    "r8_自身 HP": [
+      null,
+      12175,
+      38648,
+      16761,
+      11557,
+      14484
+    ],
+    "r10_自身 ATK 加成%": [
+      null,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "r12_None": [
+      null,
+      2000,
+      2400,
+      6107,
+      2600,
+      6359
+    ],
+    "r13_None": [
+      null,
+      23285,
+      23285,
+      23585,
+      23285,
+      25405
+    ],
+    "r14_None": [
+      null,
+      23285,
+      23285,
+      23585,
+      23285,
+      25405
+    ],
+    "r15_有效 ATK": [
+      null,
+      467700,
+      561240,
+      1446443,
+      608010,
+      1621863
+    ],
+    "r22_攻击属性": [
+      null,
+      "雷",
+      "炎",
+      "光",
+      "闇",
+      "光"
+    ],
+    "r23_种族／技能校验": [
+      null,
+      "人間",
+      "神族",
+      "神族",
+      "人間、神族",
+      "神族、魔族"
+    ],
+    "r24_None": [
+      null,
+      "无",
+      "无",
+      "无",
+      "神族",
+      "魔族"
+    ],
+    "r25_None": [
+      null,
+      "打撃",
+      "打撃",
+      "魔法",
+      "打撃",
+      "斬撃"
+    ],
+    "r28_角色站位": [
+      null,
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "r33_每击倍率%": [
+      null,
+      0,
+      0,
+      840,
+      0,
+      855
+    ],
+    "r34_攻击次数": [
+      null,
+      0,
+      0,
+      1,
+      0,
+      1
+    ],
+    "r35_攻击范围": [
+      null,
+      "无",
+      "无",
+      "全体",
+      "全体",
+      "全体"
+    ],
+    "r36_是否出手": [
+      null,
+      "不出手",
+      "不出手",
+      "敌3",
+      "敌3",
+      "敌3"
+    ],
+    "r40_RUSH": [
+      null,
+      101,
+      101,
+      101,
+      101,
+      101
+    ],
+    "r43_暴击倍率%": [
+      null,
+      1790,
+      1790,
+      1790,
+      1790,
+      1790
+    ],
+    "r45_属性倍率%": [
+      null,
+      212,
+      212,
+      262,
+      212,
+      262
+    ],
+    "r49_眩晕倍率%": [
+      null,
+      200,
+      200,
+      250,
+      200,
+      300
+    ],
+    "r50_敌方机制减伤%": [
+      null,
+      100,
+      50,
+      0,
+      50,
+      0
+    ],
+    "r51_None": [
+      null,
+      150,
+      150,
+      150,
+      150,
+      150
+    ],
+    "r52_BOOST 倍率%": [
+      null,
+      100,
+      100,
+      100,
+      100,
+      100
+    ],
+    "r53_独立乘区%": [
+      null,
+      100,
+      100,
+      100,
+      100,
+      100
+    ],
+    "r55_None": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "r56_None": [
+      null,
+      0,
+      0,
+      141004554356,
+      0,
+      193114132351
+    ],
+    "r57_技能最小伤害": [
+      null,
+      0,
+      0,
+      701515195799,
+      0,
+      960766827613
+    ],
+    "r58_技能期望伤害": [
+      null,
+      0,
+      0,
+      705022771778,
+      0,
+      965570661751
+    ],
+    "r59_技能最大伤害": [
+      null,
+      0,
+      0,
+      708530347757,
+      0,
+      970374495889
+    ],
+    "r101_梨緒": [
+      0,
+      0,
+      null,
+      null,
+      null,
+      null
+    ],
+    "r102_アナ": [
+      0,
+      0,
+      null,
+      null,
+      null,
+      null
+    ],
+    "r103_ルヴィネ": [
+      705022771778,
+      16786256471,
+      null,
+      null,
+      null,
+      null
+    ],
+    "r104_ネーゼマイン《悪戯》": [
+      0,
+      2283798658,
+      null,
+      null,
+      null,
+      null
+    ],
+    "r105_メルエル《極光》": [
+      965570661751,
+      22586448229,
+      null,
+      null,
+      null,
+      null
+    ],
+    "r119_合击参与": [
+      null,
+      0,
+      0,
+      1,
+      1,
+      1
+    ],
+    "r120_ATK贡献": [
+      null,
+      0,
+      0,
+      1446443,
+      608010,
+      1621863
+    ],
+    "r121_合击增幅贡献%": [
+      null,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "r137_各敌合击期望": [
+      null,
+      185147622,
+      185147622,
+      185147622,
+      185147622,
+      185147622
+    ],
+    "r139_ATK 倍率": [
+      null,
+      233.85,
+      233.85,
+      236.85,
+      233.85,
+      255.05
+    ],
+    "unison": {
+      "参与人数": 3,
+      "参与者有效ATK": 3676316,
+      "人数补正": 1.2,
+      "安全领队列号": 4,
+      "合击状态": "可计算",
+      "基础RUSH补正": 670,
+      "合击专用补正": 1,
+      "领队BOOST": 1,
+      "领队独立乘区": 1,
+      "最小合计": 921132445,
+      "期望合计": 925738110,
+      "最大合计": 930343770
+    }
+  },
+  "teams": [
+    {
+      "name": "阵容1",
+      "members": [
+        {
+          "char": "聖沙",
+          "face": "サマーエクラエル",
+          "atk": 5000,
+          "hp": 26000
+        },
+        {
+          "char": "リア",
+          "face": "トロピカルミエル",
+          "atk": 5000,
+          "hp": 26000
+        },
+        {
+          "char": "ロロット",
+          "face": "碧水のミューズ",
+          "atk": 5000,
+          "hp": 26000
+        },
+        {
+          "char": "ヴィーナス《神光》",
+          "face": "ノヴァゴッデス",
+          "atk": 5000,
+          "hp": 26000
+        },
+        {
+          "char": "ルヴィネ",
+          "face": "新たなる女神の器",
+          "atk": 5000,
+          "hp": 26000
+        }
+      ],
+      "sister1": "メルエル",
+      "sister2": "ヴィーナス【神光】"
+    },
+    {
+      "name": "阵容2",
+      "members": [
+        {
+          "char": "",
+          "face": "",
+          "atk": 0,
+          "hp": 0
+        },
+        {
+          "char": "",
+          "face": "",
+          "atk": 0,
+          "hp": 0
+        },
+        {
+          "char": "",
+          "face": "",
+          "atk": 0,
+          "hp": 0
+        },
+        {
+          "char": "",
+          "face": "",
+          "atk": 0,
+          "hp": 0
+        },
+        {
+          "char": "",
+          "face": "",
+          "atk": 0,
+          "hp": 0
+        }
+      ],
+      "sister1": "",
+      "sister2": ""
+    },
+    {
+      "name": "阵容3",
+      "members": [
+        {
+          "char": "梨緒",
+          "face": "霹靂の射手",
+          "atk": 2000,
+          "hp": 12175
+        },
+        {
+          "char": "アナ",
+          "face": "賀正ウェルカム",
+          "atk": 2400,
+          "hp": 38648
+        },
+        {
+          "char": "ルヴィネ",
+          "face": "新たなる女神の器",
+          "atk": 6107,
+          "hp": 16761
+        },
+        {
+          "char": "ネーゼマイン《悪戯》",
+          "face": "アビストリガー",
+          "atk": 2600,
+          "hp": 11557
+        },
+        {
+          "char": "メルエル《極光》",
+          "face": "サーヴァントノヴァ",
+          "atk": 6359,
+          "hp": 14484
+        }
+      ],
+      "sister1": "ルヴィネ",
+      "sister2": "メルエル"
+    },
+    {
+      "name": "阵容4",
+      "members": [
+        {
+          "char": "",
+          "face": "",
+          "atk": 0,
+          "hp": 0
+        },
+        {
+          "char": "",
+          "face": "",
+          "atk": 0,
+          "hp": 0
+        },
+        {
+          "char": "",
+          "face": "",
+          "atk": 0,
+          "hp": 0
+        },
+        {
+          "char": "",
+          "face": "",
+          "atk": 0,
+          "hp": 0
+        },
+        {
+          "char": "",
+          "face": "",
+          "atk": 0,
+          "hp": 0
+        }
+      ],
+      "sister1": "",
+      "sister2": ""
+    },
+    {
+      "name": "阵容5",
+      "members": [
+        {
+          "char": "",
+          "face": "",
+          "atk": 0,
+          "hp": 0
+        },
+        {
+          "char": "",
+          "face": "",
+          "atk": 0,
+          "hp": 0
+        },
+        {
+          "char": "",
+          "face": "",
+          "atk": 0,
+          "hp": 0
+        },
+        {
+          "char": "",
+          "face": "",
+          "atk": 0,
+          "hp": 0
+        },
+        {
+          "char": "",
+          "face": "",
+          "atk": 0,
+          "hp": 0
+        }
+      ],
+      "sister1": "",
+      "sister2": ""
+    }
+  ],
+  "skills": [
+    {
+      "row": 4,
+      "char": "梨緒",
+      "face": "霹靂の射手",
+      "skill": "EX2",
+      "uses": 1,
+      "target": "全体",
+      "slots": [
+        {
+          "ref": 1,
+          "type": "标记",
+          "cond": "@MK_標的",
+          "contrib": 50,
+          "dur": 20,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        }
+      ]
+    },
+    {
+      "row": 5,
+      "char": "シスター",
+      "face": "ルヴィネ",
+      "skill": "チームスキル",
+      "uses": 1,
+      "target": "自动",
+      "slots": [
+        {
+          "ref": 4,
+          "type": "加攻",
+          "cond": null,
+          "contrib": 160,
+          "dur": null,
+          "cap": null
+        },
+        {
+          "ref": 4,
+          "type": "属性伤害",
+          "cond": null,
+          "contrib": 32,
+          "dur": null,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        }
+      ]
+    },
+    {
+      "row": 6,
+      "char": "ネーゼマイン《悪戯》",
+      "face": "アビストリガー",
+      "skill": "EX2",
+      "uses": 11,
+      "target": "自动",
+      "slots": [
+        {
+          "ref": 1,
+          "type": "易伤",
+          "cond": "全/@ALL",
+          "contrib": 330,
+          "dur": 20,
+          "cap": null
+        },
+        {
+          "ref": 10,
+          "type": "易伤",
+          "cond": "全/@ALL",
+          "contrib": 550,
+          "dur": 20,
+          "cap": null
+        },
+        {
+          "ref": 1,
+          "type": "加攻",
+          "cond": "人間/神族",
+          "contrib": 1650,
+          "dur": 30,
+          "cap": null
+        },
+        {
+          "ref": 13,
+          "type": "加攻",
+          "cond": "人間/神族",
+          "contrib": 3300,
+          "dur": 30,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        }
+      ]
+    },
+    {
+      "row": 7,
+      "char": "メルエル《極光》",
+      "face": "サーヴァントノヴァ",
+      "skill": "天啓LV10",
+      "uses": 1,
+      "target": "自动",
+      "slots": [
+        {
+          "ref": 1,
+          "type": "眩晕加算",
+          "cond": "自己",
+          "contrib": 50,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        }
+      ]
+    },
+    {
+      "row": 8,
+      "char": "メルエル《極光》",
+      "face": "サーヴァントノヴァ",
+      "skill": "サーヴァント状態",
+      "uses": 1,
+      "target": "自动",
+      "slots": [
+        {
+          "ref": 1,
+          "type": "加攻",
+          "cond": "自己",
+          "contrib": 300,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        }
+      ]
+    },
+    {
+      "row": 9,
+      "char": "メルエル《極光》",
+      "face": "サーヴァントノヴァ",
+      "skill": "EX1",
+      "uses": 10,
+      "target": "自动",
+      "slots": [
+        {
+          "ref": 4,
+          "type": "加攻",
+          "cond": "自己",
+          "contrib": 1200,
+          "dur": 30,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        }
+      ]
+    },
+    {
+      "row": 10,
+      "char": "メルエル《極光》",
+      "face": "サーヴァントノヴァ",
+      "skill": "EX2+（强化）",
+      "uses": 1,
+      "target": "自动",
+      "slots": [
+        {
+          "ref": 4,
+          "type": "加攻",
+          "cond": "自己",
+          "contrib": 320,
+          "dur": 20,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        }
+      ]
+    },
+    {
+      "row": 11,
+      "char": "ルヴィネ",
+      "face": "新たなる女神の器",
+      "skill": "EX2",
+      "uses": 15,
+      "target": "自动",
+      "slots": [
+        {
+          "ref": 6,
+          "type": "加攻",
+          "cond": null,
+          "contrib": 12375,
+          "dur": 30,
+          "cap": null
+        },
+        {
+          "ref": 6,
+          "type": "暴伤",
+          "cond": null,
+          "contrib": 900,
+          "dur": 25,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        }
+      ]
+    },
+    {
+      "row": 12,
+      "char": "アナ",
+      "face": "賀正ウェルカム",
+      "skill": "EX2",
+      "uses": 12,
+      "target": "自动",
+      "slots": [
+        {
+          "ref": 1,
+          "type": "加攻",
+          "cond": "炎/神族/@OH",
+          "contrib": 1800,
+          "dur": 25,
+          "cap": null
+        },
+        {
+          "ref": 19,
+          "type": "加攻",
+          "cond": "炎/神族/@OH",
+          "contrib": 3600,
+          "dur": 25,
+          "cap": null
+        },
+        {
+          "ref": 1,
+          "type": "暴伤",
+          "cond": "炎/神族/@FOH",
+          "contrib": 720,
+          "dur": 25,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        }
+      ]
+    },
+    {
+      "row": 13,
+      "char": "シスター",
+      "face": "メルエル",
+      "skill": "チームスキル",
+      "uses": 1,
+      "target": "自动",
+      "slots": [
+        {
+          "ref": 1,
+          "type": "加攻",
+          "cond": "光",
+          "contrib": 100,
+          "dur": null,
+          "cap": null
+        },
+        {
+          "ref": 1,
+          "type": "属性伤害",
+          "cond": "光",
+          "contrib": 50,
+          "dur": null,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        }
+      ]
+    },
+    {
+      "row": 14,
+      "char": "シスター",
+      "face": "ルヴィネ",
+      "skill": "アクティブ",
+      "uses": 2,
+      "target": "自动",
+      "slots": [
+        {
+          "ref": 4,
+          "type": "加攻",
+          "cond": null,
+          "contrib": 400,
+          "dur": 15,
+          "cap": null
+        },
+        {
+          "ref": 1,
+          "type": "暴伤",
+          "cond": null,
+          "contrib": 20,
+          "dur": 10,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        }
+      ]
+    },
+    {
+      "row": 15,
+      "char": "シスター",
+      "face": "メルエル",
+      "skill": "アクティブ",
+      "uses": 2,
+      "target": "自动",
+      "slots": [
+        {
+          "ref": 1,
+          "type": "加攻",
+          "cond": "光",
+          "contrib": 200,
+          "dur": 15,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        }
+      ]
+    },
+    {
+      "row": 16,
+      "char": "ルヴィネ",
+      "face": "新たなる女神の器",
+      "skill": "元素の星紋LV6",
+      "uses": 1,
+      "target": "自动",
+      "slots": [
+        {
+          "ref": 1,
+          "type": "属性伤害",
+          "cond": null,
+          "contrib": 30,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        }
+      ]
+    },
+    {
+      "row": 17,
+      "char": "ルヴィネ",
+      "face": "新たなる女神の器",
+      "skill": "EX1",
+      "uses": 1,
+      "target": "自动",
+      "slots": [
+        {
+          "ref": 1,
+          "type": "属性计数",
+          "cond": null,
+          "contrib": 1,
+          "dur": 40,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": 0,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        }
+      ]
+    },
+    {
+      "row": 18,
+      "char": "",
+      "face": "",
+      "skill": "EX2",
+      "uses": 1,
+      "target": "自动",
+      "slots": [
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        }
+      ]
+    },
+    {
+      "row": 19,
+      "char": "",
+      "face": "",
+      "skill": "EX2",
+      "uses": 1,
+      "target": "自动",
+      "slots": [
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        }
+      ]
+    },
+    {
+      "row": 20,
+      "char": "",
+      "face": "",
+      "skill": "EX2",
+      "uses": 1,
+      "target": "自动",
+      "slots": [
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        }
+      ]
+    },
+    {
+      "row": 21,
+      "char": "",
+      "face": "",
+      "skill": "EX2",
+      "uses": 1,
+      "target": "自动",
+      "slots": [
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        }
+      ]
+    },
+    {
+      "row": 22,
+      "char": "",
+      "face": "",
+      "skill": "EX2",
+      "uses": 1,
+      "target": "自动",
+      "slots": [
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        }
+      ]
+    },
+    {
+      "row": 23,
+      "char": "",
+      "face": "",
+      "skill": "EX2",
+      "uses": 1,
+      "target": "自动",
+      "slots": [
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        },
+        {
+          "ref": null,
+          "type": null,
+          "cond": null,
+          "contrib": 0,
+          "dur": 0,
+          "cap": null
+        }
+      ]
+    }
+  ],
+  "skillSpecial": {
+    "attrCountManual": 0,
+    "attrCountAuto": 2,
+    "attrCountTotal": "雷 / 人間 / 无 / 打撃 / 新星学園 / 无",
+    "god": [
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "subAttr": [
+      "无",
+      "无",
+      "无",
+      "无",
+      "无"
+    ],
+    "healDriveOn": "否",
+    "healDriveAtk": 0,
+    "enemyMarks": [
+      50,
+      50,
+      50,
+      50,
+      50
+    ]
+  },
+  "raid": {
+    "round": "r3",
+    "shield": 7000,
+    "adv1": "神族",
+    "adv2": "炎",
+    "enemies": 5,
+    "subAttr": [
+      "无",
+      "无",
+      "无",
+      "无",
+      "无"
+    ],
+    "rows": [
+      {
+        "row": 5,
+        "ct": "盾前 1CT",
+        "leader": "ルヴィネ",
+        "actions": [
+          null,
+          null,
+          "EX2+",
+          "EX2",
+          "EX1"
+        ],
+        "cut": null,
+        "rem": null
+      },
+      {
+        "row": 6,
+        "ct": 10,
+        "leader": "梨緒",
+        "actions": [
+          "EX2+",
+          "EX2",
+          "EX2",
+          null,
+          "EX1"
+        ],
+        "cut": 970,
+        "rem": 6030
+      },
+      {
+        "row": 7,
+        "ct": 9,
+        "leader": "メルエル《極光》",
+        "actions": [
+          null,
+          null,
+          "EX2",
+          "EX2",
+          "普通攻击"
+        ],
+        "cut": 1300,
+        "rem": 4730
+      },
+      {
+        "row": 8,
+        "ct": 8,
+        "leader": "梨緒",
+        "actions": [
+          "EX2",
+          "EX2",
+          null,
+          null,
+          null
+        ],
+        "cut": 170,
+        "rem": 4560
+      },
+      {
+        "row": 9,
+        "ct": 7,
+        "leader": "ルヴィネ",
+        "actions": [
+          null,
+          null,
+          "EX2+",
+          "EX2",
+          "普通攻击"
+        ],
+        "cut": 1300,
+        "rem": 3260
+      },
+      {
+        "row": 10,
+        "ct": 6,
+        "leader": "梨緒",
+        "actions": [
+          "EX2",
+          "EX2",
+          "EX2",
+          null,
+          null
+        ],
+        "cut": 770,
+        "rem": 2490
+      },
+      {
+        "row": 11,
+        "ct": 5,
+        "leader": "ネーゼマイン《悪戯》",
+        "actions": [
+          null,
+          null,
+          "EX2",
+          "EX2",
+          "普通攻击"
+        ],
+        "cut": 1300,
+        "rem": 1190
+      },
+      {
+        "row": 12,
+        "ct": 4,
+        "leader": "梨緒",
+        "actions": [
+          "普通攻击",
+          "EX2",
+          null,
+          null,
+          null
+        ],
+        "cut": 160,
+        "rem": 1030
+      },
+      {
+        "row": 13,
+        "ct": 3,
+        "leader": "ルヴィネ",
+        "actions": [
+          null,
+          null,
+          "EX2",
+          "EX2",
+          "普通攻击"
+        ],
+        "cut": 1300,
+        "rem": 0
+      },
+      {
+        "row": 14,
+        "ct": 2,
+        "leader": null,
+        "actions": [
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "cut": 0,
+        "rem": 0
+      },
+      {
+        "row": 15,
+        "ct": 1,
+        "leader": null,
+        "actions": [
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "cut": 0,
+        "rem": 0
+      },
+      {
+        "row": 16,
+        "ct": "盾间 1CT",
+        "leader": "梨緒",
+        "actions": [
+          "EX2+",
+          "EX2",
+          null,
+          null,
+          null
+        ],
+        "cut": null,
+        "rem": null
+      },
+      {
+        "row": 17,
+        "ct": 10,
+        "leader": "ルヴィネ",
+        "actions": [
+          null,
+          null,
+          "EX2+",
+          "EX2",
+          "EX1"
+        ],
+        "cut": 1400,
+        "rem": 7600
+      },
+      {
+        "row": 18,
+        "ct": 9,
+        "leader": "梨緒",
+        "actions": [
+          "普通攻击",
+          "EX2",
+          "EX2",
+          null,
+          "EX1"
+        ],
+        "cut": 960,
+        "rem": 6640
+      },
+      {
+        "row": 19,
+        "ct": 8,
+        "leader": "ルヴィネ",
+        "actions": [
+          null,
+          null,
+          "EX2",
+          "EX2",
+          "普通攻击"
+        ],
+        "cut": 1300,
+        "rem": 5340
+      },
+      {
+        "row": 20,
+        "ct": 7,
+        "leader": "梨緒",
+        "actions": [
+          "EX2",
+          "EX2",
+          null,
+          null,
+          null
+        ],
+        "cut": 170,
+        "rem": 5170
+      },
+      {
+        "row": 21,
+        "ct": 6,
+        "leader": "ルヴィネ",
+        "actions": [
+          null,
+          null,
+          "EX2+",
+          "EX2",
+          "普通攻击"
+        ],
+        "cut": 1300,
+        "rem": 3870
+      },
+      {
+        "row": 22,
+        "ct": 5,
+        "leader": "梨緒",
+        "actions": [
+          "普通攻击",
+          "EX2",
+          null,
+          null,
+          null
+        ],
+        "cut": 160,
+        "rem": 3710
+      },
+      {
+        "row": 23,
+        "ct": 4,
+        "leader": "ルヴィネ",
+        "actions": [
+          null,
+          null,
+          "EX2+",
+          "EX2",
+          "普通攻击"
+        ],
+        "cut": 1300,
+        "rem": 2410
+      },
+      {
+        "row": 24,
+        "ct": 3,
+        "leader": "梨緒",
+        "actions": [
+          "EX2",
+          "EX2",
+          "EX2",
+          null,
+          null
+        ],
+        "cut": 770,
+        "rem": 1640
+      },
+      {
+        "row": 25,
+        "ct": 2,
+        "leader": "ルヴィネ",
+        "actions": [
+          null,
+          null,
+          "EX2",
+          "EX2",
+          "EX1"
+        ],
+        "cut": 1400,
+        "rem": 240
+      },
+      {
+        "row": 26,
+        "ct": 1,
+        "leader": "アナ",
+        "actions": [
+          "普通攻击",
+          "EX2",
+          null,
+          null,
+          null
+        ],
+        "cut": 610,
+        "rem": 0
+      },
+      {
+        "row": 27,
+        "ct": "盾后 1CT",
+        "leader": "ネーゼマイン《悪戯》",
+        "actions": [
+          null,
+          null,
+          "EX2+",
+          "EX2",
+          "EX2+（强化）"
+        ],
+        "cut": null,
+        "rem": null
+      }
+    ]
+  },
+  "score": {
+    "inputs": {
+      "当前计算的 Round": "r3",
+      "过关秒数 (默认60s)": 56,
+      "最大 Rush 数": 101,
+      "Rocket Start (是=1/否=0)": 1,
+      "Unison 参与人数": 5,
+      "Rumble 胜利数": 5,
+      "Break 次数": 2,
+      "挑战次数": 1,
+      "是否 Overheal (是=1/否=0)": 1,
+      "行动次数 (本轮实际次数)": 80,
+      " 🔗 联动数据 (来自伤害表)": null,
+      "阵容五人基础 HP 和": 93625,
+      "期望伤害合计（技能＋普攻＋合击）": 1713175674997,
+      "Overkill 伤害 (默认同上)": 1713175674997
+    },
+    "items": {
+      "基础分数": 1000000,
+      "时间分数 (MAX 50k)": 17858,
+      "HP 分数": 56175,
+      "Max Rush 分数 (MAX 50k)": 50000,
+      "最大伤害分数": 825798,
+      "Overkill 分数": 412899,
+      "Rocket Start (Perfect=10k)": 10000,
+      "挑战次数分数 (满=500k)": 500000,
+      "Unison 人数分数 (≤125k)": 125000,
+      "Rumble 胜利分数 (≤50k)": 50000,
+      "Break 次数分数 (每次500k)": 1000000,
+      "行动次数分数": 12500
+    },
+    "total": 4060230
+  }
+}
