@@ -1,8 +1,8 @@
 // Core Twinkle Star Knights (クルスタ) game mechanics constants
 // Verified against Wiki (戦闘の手引き / CT・重さ・ノックバック) & Excel v2.1.5
 
-export const APP_VERSION = '3.2.2';
-export const DATA_DATE = '2026-12-21';
+export const APP_VERSION = '3.2.3';
+export const DATA_DATE = '2026-12-22';
 
 export const ATTRIBUTES = ['炎', '水', '雷', '光', '闇'];
 export const RACES = ['人間', '神族', '魔族'];

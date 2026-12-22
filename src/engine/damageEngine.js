@@ -1138,6 +1138,11 @@ function evaluateDynamicEffectParams(skillObj, eff, slotIndex, partyMeta, damage
       condition = uniPositions || '无匹配';
       if (uniCount < 2) value = 0;
     }
+    if (title === 'ヴィーナス【Xmas】' && eff.slot === 1) {
+      condition = uniPositions || '无匹配';
+      refDefault = uniCount >= 2 ? uniCount : 0;
+      if (uniCount < 2 && !damageState.hasSyncedSisterTargets) value = 0;
+    }
     if (title === 'ノルトハウゼン' && eff.slot === 2) {
       condition = (uniPositions ? `${uniPositions}/` : '') + '@G魔法N3';
       const magicCnt = countMatchingMembers(partyMeta.slots, ['魔法'], false);
@@ -2252,7 +2257,7 @@ export function evaluateDamage(dbIndex, state) {
       }
       if (structuredSisterTargetSet.size === 0) {
         recSummary.invalidated = true;
-        recSummary.invalidReason = syncMeta.invalidReason || '原同步前2位目标均已离队或变更，请重新同步';
+        recSummary.invalidReason = syncMeta.invalidReason || '原同步定向目标均已离队或变更，请重新同步';
       }
     }
 
@@ -2263,6 +2268,7 @@ export function evaluateDamage(dbIndex, state) {
         enemyExGauge: sp.enemyExGauge,
         sisterActiveManualUses,
         recordUses: uses,
+        hasSyncedSisterTargets: structuredSisterTargetSet !== null && structuredSisterTargetSet.size > 0,
       });
 
       const effType = eff.type;

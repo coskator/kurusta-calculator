@@ -494,7 +494,7 @@ export function renderTeamPage(ctx) {
 
     <div class="card">
       <div class="card-header"><h3 class="card-title">Sister 编队位（最多 2 名）</h3></div>
-      <div class="beat-grid">
+      <div class="ex-sister-strip is-flat">
         <div class="ex-sis-pill">
           <div class="ex-sis-head">
             <div class="ex-sis-select-wrap">

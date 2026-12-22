@@ -5715,7 +5715,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
       initEx: 0,
       sisterProfile,
       steps: [],
-      summary: { totalCt: 0, finalEx: 0, minEx: 0, totalOverflow: 0, shortfallSteps: 0, cooldownBlockedSteps: 0, maxOneCtStreak: 0, sisterTriggers: 0, loopDetectedAt: null },
+      summary: { totalSteps: 0, totalCt: 0, finalEx: 0, finalRush: rush, finalStarCrystalEx: 0, minEx: 0, totalOverflow: 0, shortfallSteps: 0, cooldownBlockedSteps: 0, maxOneCtStreak: 0, sisterTriggers: 0, loopDetectedAt: null },
       skillCastCounts: {},
     };
   }
@@ -8813,6 +8813,9 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
       if (!ev?.name) continue;
       if (!sisTriggerCasts.has(ev.name)) sisTriggerCasts.set(ev.name, []);
       const list = sisTriggerCasts.get(ev.name);
+      const stepUniSlots = (st.actions || [])
+        .filter((ac) => ac.executed !== '待機' && ac.executed !== '蓄力' && ac.executed !== 'Unison')
+        .map((ac) => ac.slotIdx);
       list.push({
         stepIdx: si,
         step: st.step,
@@ -8820,6 +8823,7 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
         slotIdx: -1,
         seq: list.length + 1,
         targetSlots: Array.isArray(ev.targetSlots) ? [...ev.targetSlots] : null,
+        unisonSlotIndices: stepUniSlots,
       });
     }
     if (st.isWaitStep) continue;
@@ -8930,6 +8934,40 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
           } else {
             groupedSpecs.push({ uses: g.count, overrides: { ...(spec.overrides || {}) }, syncMeta: null });
           }
+        }
+        if (groupedSpecs.length > 0) {
+          spec.groupedEntries = groupedSpecs;
+        }
+      }
+      // Preserve exact per-trigger unison participant list & count for Sister ヴィーナス【Xmas】 (10CT)
+      if (sisName === 'ヴィーナス【Xmas】') {
+        const aliveCasts = casts.filter((c) => evalCt - c.ct >= 0 && evalCt - c.ct < 10);
+        const groups = new Map();
+        for (const c of aliveCasts) {
+          const slotsList = Array.isArray(c.unisonSlotIndices)
+            ? [...new Set(c.unisonSlotIndices)].filter((ti) => members[ti]?.valid).sort((a, b) => a - b)
+            : [];
+          if (slotsList.length < 2) continue;
+          const gk = slotsList.join(',');
+          if (!groups.has(gk)) groups.set(gk, { targetSlots: slotsList, count: 0 });
+          groups.get(gk).count += 1;
+        }
+        const groupedSpecs = [];
+        for (const g of groups.values()) {
+          const validTargets = g.targetSlots.map((ti) => ({
+            slotIdx: ti,
+            char: members[ti].char || '',
+            face: members[ti].face || '',
+          }));
+          const condStr = validTargets.map((t) => `槽${t.slotIdx + 1}(${t.char})`).join('/');
+          groupedSpecs.push({
+            uses: g.count,
+            overrides: {
+              ...(spec.overrides || {}),
+              1: { ...(spec.overrides?.[1] || {}), ref: validTargets.length, cond: condStr },
+            },
+            syncMeta: { kind: 'sister_target_slots', targets: validTargets },
+          });
         }
         if (groupedSpecs.length > 0) {
           spec.groupedEntries = groupedSpecs;

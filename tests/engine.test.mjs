@@ -7130,7 +7130,7 @@ test('Star-level Unique Abilities (ユニークアビリティ ★3/★4/★5): 
   }
 });
 
-test('BWIKI Chinese names (303 cards + 77 sisters) & rewritten terminology-accurate skill translations (954/954)', () => {
+test('BWIKI Chinese names (303 cards + 78 sisters) & rewritten terminology-accurate skill translations (956/956)', () => {
   const charCards = dbIndex.db.cards.filter((c) => !c.isSister);
   assert.equal(charCards.length, 303, '303 character cards');
   for (const c of charCards) {
@@ -7151,8 +7151,8 @@ test('BWIKI Chinese names (303 cards + 77 sisters) & rewritten terminology-accur
   assert.equal(dbIndex.formatCharLabelCompact('フィオナ《魔王》'), 'フィオナ《魔王》（菲奥娜）');
   assert.equal(dbIndex.formatCharLabelCompact('フィオナ'), 'フィオナ（菲奥娜）');
 
-  // 77/77 Sisters
-  assert.equal(dbIndex.db.sisters.length, 77, '77 Sisters');
+  // 78/78 Sisters
+  assert.equal(dbIndex.db.sisters.length, 78, '78 Sisters');
   for (const sis of dbIndex.db.sisters) {
     assert.ok(sis.nameZh && sis.nameZh.trim().length > 0, `Sister ${sis.name} has nameZh`);
     assert.ok(sis.passiveZh && sis.passiveZh.trim().length > 0, `Sister ${sis.name} has passiveZh`);
@@ -7163,8 +7163,8 @@ test('BWIKI Chinese names (303 cards + 77 sisters) & rewritten terminology-accur
   assert.equal(dbIndex.formatSisterLabel('ルルカ【Xmas】'), 'ルルカ【Xmas】（露露卡【Xmas】）');
   assert.equal(dbIndex.formatSisterLabelCompact('ルルカ【Xmas】'), 'ルルカ【Xmas】（露露卡）');
 
-  // 954/954 Skills rewritten zhText quality checks
-  assert.equal(dbIndex.db.skills.length, 954, '954 total skills');
+  // 956/956 Skills rewritten zhText quality checks
+  assert.equal(dbIndex.db.skills.length, 956, '956 total skills');
   const banned = ['印章', '星球骑士', '神圣我方', '增加2倍', '访问', '激活', '黑暗属性', '火属性', '第1个', '敌方全名', '敌方单名'];
   for (const sk of dbIndex.db.skills) {
     assert.ok(sk.zhText && sk.zhText.trim().length > 0, `Skill ${sk.key} has non-empty zhText`);
@@ -10136,4 +10136,127 @@ test('Mark & enhanced-variant audit (マハムート 帯電, リーエン 炎>=4
       }
     }
   }
+});
+
+test('v3.2.3 Sister ヴィーナス【Xmas】 (passive + unison_arrive crit dmg parity) & empty-party summary', () => {
+  const sis = dbIndex.sisterByName.get('ヴィーナス【Xmas】');
+  assert.ok(sis, 'Sister ヴィーナス【Xmas】 exists in database');
+  assert.equal(sis.attribute, '雷');
+  assert.equal(sis.race, '神族');
+  assert.equal(sis.nameZh, '维纳斯【Xmas】');
+
+  // 1. Base ATK% parsing: +20% all +5% 神族|雷
+  const baseAtkSpec = parseSisterBaseAtkSpec(sis);
+  assert.equal(baseAtkSpec.globalPct, 20, 'Global base ATK +20%');
+  assert.equal(baseAtkSpec.extra?.kind, 'cond_flat', 'Conditional base ATK kind is cond_flat');
+  assert.equal(baseAtkSpec.extra?.value, 5, 'Conditional base ATK +5%');
+  assert.ok(baseAtkSpec.extra?.tags.includes('神族') && baseAtkSpec.extra?.tags.includes('雷'), 'Conditional tags include 神族 & 雷');
+
+  // 2. Loop trigger spec: unison_arrive (excludes Unison command wait)
+  const loopSpec = parseSisterLoopSpec(sis);
+  assert.equal(loopSpec.triggerKind, 'unison_arrive', 'Trigger classified as unison_arrive');
+  assert.equal(loopSpec.chargeSpeed.maxGauge, 200, 'Default charge gauge 200 when Wiki speed blank');
+
+  const mkTeam = (pairs, acts) => {
+    const s = createDefaultState();
+    s.teams[0].autoBaseStats = true;
+    s.teams[0].useStandardEquip = true;
+    s.teams[0].sister1 = 'ヴィーナス【Xmas】';
+    s.teams[0].sister2 = '';
+    pairs.forEach(([ch, fc], idx) => {
+      s.teams[0].members[idx] = { char: ch, face: fc, tier: 'C3', atk: 5000, hp: 20000 };
+    });
+    s.exLoop.timeline.steps = 6;
+    s.exLoop.timeline.initPositions = pairs.map((_, idx) => (idx < 3 ? 1 : 10));
+    s.exLoop.timeline.defaultActions = [0, 1, 2, 3, 4].map((i) => acts[i] || '普攻');
+    s.exLoop.timeline.initExOverride = 200;
+    s.exLoop.timeline.sisterInitGauge = 100;
+    return s;
+  };
+
+  // 3. Team skill passive: ATK+150%, elem+20% for 神族|雷; stun+15% gated on 神族|雷 >= 5
+  const full5 = mkTeam(
+    [
+      ['ヴィーナス', '祝祭のフィクサー'], // 雷/神族
+      ['マハムート', '降誕の聖夜竜'], // 雷/魔族
+      ['ヴィーナス《神光》', 'ノヴァゴッデス'], // 光/神族
+      ['ルヴィネ', '新たなる女神の器'], // 光/神族
+      ['梨緒', '霹靂の射手'], // 雷/人間 (雷 matches 神族|雷)
+    ],
+    ['普攻', '普攻', '普攻', '普攻', '普攻']
+  );
+  const dmg5 = evaluateDamage(dbIndex, full5);
+  assert.ok(dmg5.charResults[0].skillAtkBuff >= 150, '神族/雷 gets ATK+150%');
+  assert.equal(dmg5.charResults[0].elemBuff, 20, '神族/雷 gets elem+20%');
+  assert.equal(dmg5.charResults[0].stunBuff, 15, '5 神族/雷 party unlocks stun+15%');
+
+  const partial4 = mkTeam(
+    [
+      ['ヴィーナス', '祝祭のフィクサー'], // 雷/神族
+      ['マハムート', '降誕の聖夜竜'], // 雷/魔族
+      ['ヴィーナス《神光》', 'ノヴァゴッデス'], // 光/神族
+      ['ルヴィネ', '新たなる女神の器'], // 光/神族
+      ['リア', 'トロピカルミエル'], // 光/人間 (neither 雷 nor 神族)
+    ],
+    ['普攻', '普攻', '普攻', '普攻', '普攻']
+  );
+  // Zero out over-enchants so stun bonus comes purely from Sister passive
+  for (const sl of partial4.teams[0].members) {
+    sl.overEnchant = { type: '无', val: 0 };
+  }
+  const dmg4 = evaluateDamage(dbIndex, partial4);
+  assert.equal(dmg4.charResults[0].stunBuff, 0, '4 神族/雷 party does NOT unlock stun+15%');
+  assert.equal(dmg4.charResults[4].skillAtkBuff, 0, 'Non-神族/non-雷 slot does NOT get ATK+150%');
+
+  // 4. Active skill: natural 3-unit unison arrival triggers ヴィーナス【Xmas】 (+3*5% = +15% crit dmg -> critPct 165% ONLY to unison slots 0,1,2)
+  for (const sl of full5.teams[0].members) {
+    sl.overEnchant = { type: '无', val: 0 };
+  }
+  const tlNat = simulateTimeline(dbIndex, full5.teams[0], full5.exLoop, evaluateDamage(dbIndex, full5), full5.raid);
+  assert.equal(tlNat.steps[0].sisterEvents.some((e) => e.name === 'ヴィーナス【Xmas】'), true, 'Triggers on natural 3-unit unison arrival');
+  full5.damage.mode = 'timeline';
+  const tlDmg = evaluateTimelineDamage(dbIndex, full5, tlNat, 1);
+  assert.equal(tlDmg.charResults[0].critPct, 165, 'Unison participant slot 0 gets 150+3×5%=165% critPct');
+  assert.equal(tlDmg.charResults[1].critPct, 165, 'Unison participant slot 1 gets 150+3×5%=165% critPct');
+  assert.equal(tlDmg.charResults[2].critPct, 165, 'Unison participant slot 2 gets 150+3×5%=165% critPct');
+  assert.equal(tlDmg.charResults[3].critPct, 150, 'Non-unison slot 3 stays at base 150% critPct');
+  assert.equal(tlDmg.charResults[4].critPct, 150, 'Non-unison slot 4 stays at base 150% critPct');
+
+  // 5. Sync to manual skill records preserves exact unison targets & 3×5%=15% crit dmg even when manual unison checkboxes are off
+  const syncRes = buildSyncedSkillRecords(dbIndex, tlNat, [], 30, 1, full5.damage);
+  const syncedXmas = syncRes.records.find((r) => r.char === 'シスター' && r.face === 'ヴィーナス【Xmas】' && r.skill === 'アクティブ');
+  assert.ok(syncedXmas, 'Synced manual skill record created for ヴィーナス【Xmas】');
+  assert.equal(syncedXmas.overrides?.[1]?.ref, 3, 'Synced ref records 3 unison participants');
+  assert.equal(syncedXmas._syncMeta?.kind, 'sister_target_slots', 'Synced record carries sister_target_slots metadata');
+
+  const manualState = structuredClone(full5);
+  manualState.damage.mode = 'manual';
+  manualState.skillRecords = syncRes.records;
+  // Turn OFF manual unison participation checkboxes to verify synced targets stay accurate!
+  manualState.damage.slots.forEach((ds) => { ds.unison = '无'; });
+  const manSyncedDmg = evaluateDamage(dbIndex, manualState);
+  assert.equal(manSyncedDmg.charResults[0].critPct, 165, 'Manual synced slot 0 keeps 165% critPct');
+  assert.equal(manSyncedDmg.charResults[2].critPct, 165, 'Manual synced slot 2 keeps 165% critPct');
+  assert.equal(manSyncedDmg.charResults[3].critPct, 150, 'Manual synced non-participant slot 3 stays 150% critPct');
+
+  // 6. Unison command wait does NOT trigger ヴィーナス【Xmas】 (ユニゾンコマンドは除く)
+  const cmdWait = mkTeam(
+    [
+      ['ヴィーナス', '祝祭のフィクサー'],
+      ['マハムート', '降誕の聖夜竜'],
+    ],
+    ['普攻', '普攻']
+  );
+  cmdWait.exLoop.timeline.initPositions = [1, 3];
+  cmdWait.exLoop.timeline.stepOverrides = { '1:0': 'Unison' };
+  const tlWait = simulateTimeline(dbIndex, cmdWait.teams[0], cmdWait.exLoop, evaluateDamage(dbIndex, cmdWait), cmdWait.raid);
+  assert.equal(tlWait.steps[0].sisterEvents.some((e) => e.name === 'ヴィーナス【Xmas】'), false, 'Does not fire on Unison command wait step');
+  assert.equal(tlWait.steps[1].sisterEvents.some((e) => e.name === 'ヴィーナス【Xmas】'), false, 'Does not fire on Unison-wait-formed arrival step');
+
+  // 7. Empty-party simulateTimeline summary has defined numeric totalSteps / finalRush / finalStarCrystalEx
+  const emptySt = createDefaultState();
+  const emptyTl = simulateTimeline(dbIndex, emptySt.teams[0], emptySt.exLoop, evaluateDamage(dbIndex, emptySt), emptySt.raid);
+  assert.equal(emptyTl.summary.totalSteps, 0);
+  assert.equal(emptyTl.summary.finalRush, 0);
+  assert.equal(emptyTl.summary.finalStarCrystalEx, 0);
 });

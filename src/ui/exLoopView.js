@@ -141,8 +141,8 @@ function getActionOptions(member) {
 
 function renderCompactExChart(steps, initEx) {
   if (!steps || steps.length === 0) return '<div class="text-muted">暂无推演步骤</div>';
-  const w = Math.max(520, steps.length * 30 + 70);
-  const h = 122;
+  const w = Math.max(780, steps.length * 36 + 70);
+  const h = 128;
   const padL = 36;
   const padR = 16;
   const padT = 12;
@@ -192,7 +192,7 @@ function renderCompactExChart(steps, initEx) {
     })
     .join('');
 
-  return `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" style="display:block;max-width:100%">
+  return `<svg viewBox="0 0 ${w} ${h}" style="display:block;width:100%;min-width:520px;height:auto;max-height:170px">
     <defs>
       <linearGradient id="exChartAreaGrad" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.26"/>
@@ -1092,7 +1092,7 @@ export function renderExLoopPage(ctx) {
           <div class="ex-mini-kpi ${sum.loopDetectedAt ? 'green' : sum.maxOneCtStreak >= 3 ? 'accent' : 'amber'}">
             <div class="kpi-label">1CT 循环收敛${timeStopReady ? ' · 时停' : ''}${showStepCt && (sum.probCheckpoints || []).length > 0 ? ` · <span class="ex-prob-tag ${(sum.chainPullBackProb ?? 1) >= 0.7 ? 'prob-high' : (sum.chainPullBackProb ?? 1) >= 0.4 ? 'prob-mid' : 'prob-low'}" title="${esc((sum.probCheckpoints || []).map((c) => `#${c.sourceStep} ${c.char} → #${c.atStep} 拉回1CT ${c.pct}%`).join('\n'))}">🎲总成功率 ${Math.round((sum.chainPullBackProb ?? 1) * 1000) / 10}%</span>` : ''}</div>
             <div class="kpi-val">${sum.loopDetectedAt ? `第 #${sum.loopDetectedAt.step} 步起 1CT 闭环` : sum.positionRepeatAt?.brokenAtStep ? `第 #${sum.positionRepeatAt.brokenAtStep} 步打破 1CT` : sum.positionRepeatAt ? `站位重复 (#${sum.positionRepeatAt.step}≈#${sum.positionRepeatAt.repeatOfStep})` : `连动 ${sum.maxOneCtStreak} 步`}</div>
-            <div class="kpi-sub">${sum.loopDetectedAt ? `T=${sum.loopDetectedAt.totalCt}CT 起重复 #${sum.loopDetectedAt.repeatOfStep}，已验证维持至第 #${sum.loopDetectedAt.verifiedThroughStep || sum.totalSteps} 步` : sum.positionRepeatAt ? `${esc(sum.positionRepeatAt.reason)}` : `总计 ${sum.totalSteps} 步 / ${sum.totalCt} CT`}</div>
+            <div class="kpi-sub">${sum.loopDetectedAt ? `T=${sum.loopDetectedAt.totalCt}CT 起重复 #${sum.loopDetectedAt.repeatOfStep}，已验证维持至第 #${sum.loopDetectedAt.verifiedThroughStep || sum.totalSteps || 0} 步` : sum.positionRepeatAt ? `${esc(sum.positionRepeatAt.reason)}` : `总计 ${sum.totalSteps ?? 0} 步 / ${sum.totalCt ?? 0} CT`}</div>
           </div>
           <div class="ex-mini-kpi ${sum.shortfallSteps === 0 ? (sum.cooldownBlockedSteps > 0 ? 'amber' : 'green') : 'red'}">
             <div class="kpi-label">EX 最低谷 / 断档${sum.cooldownBlockedSteps > 0 ? ' · 冷却' : ''}</div>
@@ -1106,7 +1106,7 @@ export function renderExLoopPage(ctx) {
           </div>
           <div class="ex-mini-kpi accent">
             <div class="kpi-label">终末 RUSH</div>
-            <div class="kpi-val">${sum.finalRush}</div>
+            <div class="kpi-val">${sum.finalRush ?? 0}</div>
             <div class="kpi-sub">初 ${tl.initRush || 0}${timeline.initRushFromEnchants ? `+附魔${timeline.initRushFromEnchants}` : ''} · 供ラクシャ等动态减费</div>
           </div>
         </div>
