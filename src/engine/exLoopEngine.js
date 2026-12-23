@@ -6859,22 +6859,28 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
                 wasStealth: wasStealthNow,
                 wasAwake: wasAwakeAtCast,
               };
-              // Priority Charge / Super Charge grants (e.g. 聖沙|サマーエクラエル EX2/EX2+ `優先発動`) activate BEFORE this skill's own effects!
-              for (const cg of (sk.loop.chargeGrant || []).filter((x) => x.priority)) {
-                if (cg.gate && !evalLoopClauseGate(cg.gate, baseLoopGateCtx)) continue;
-                const tgts = resolveLoopTargets(cg.target, i, members, positions, active, { stealth });
-                for (const ti of tgts) {
-                  grantChargeState(ti, cg.uses || (cg.isSuperCharge ? 2 : 1), Boolean(cg.isSuperCharge));
-                  gainedCharge = true;
-                  markSisterTrigger('charge_gained');
-                  chargeGrantedTo.push(`${members[ti].char}${cg.isSuperCharge ? '(超蓄)' : ''}`);
-                  if (ti === i) {
-                    skillWasCharged = true;
-                    if (cg.isSuperCharge) skillWasSuperCharged = true;
-                    prioritySelfChargeGranted = true;
+              const applyChargeGrants = (phase, gateCtx, ctx) => {
+                for (const cg of sk.loop.chargeGrant || []) {
+                  // 聖沙 EX2 / EX2+ charges everyone tied for last before the selective pull splits them.
+                  const beforeAdvance = cg.target?.scope === 'backmost' && sk.loop.notesAdvance.length > 0;
+                  const timing = cg.priority ? 'priority' : beforeAdvance ? 'beforeAdvance' : 'normal';
+                  if (timing !== phase || (cg.gate && !evalLoopClauseGate(cg.gate, gateCtx))) continue;
+                  const tgts = resolveLoopTargets(cg.target, i, members, positions, active, ctx);
+                  for (const ti of tgts) {
+                    grantChargeState(ti, cg.uses || (cg.isSuperCharge ? 2 : 1), Boolean(cg.isSuperCharge));
+                    gainedCharge = true;
+                    markSisterTrigger('charge_gained');
+                    chargeGrantedTo.push(`${members[ti].char}${cg.isSuperCharge ? '(超蓄)' : ''}`);
+                    if (cg.priority && ti === i) {
+                      skillWasCharged = true;
+                      if (cg.isSuperCharge) skillWasSuperCharged = true;
+                      prioritySelfChargeGranted = true;
+                    }
                   }
                 }
-              }
+              };
+              // Priority self Super Charge also affects this cast.
+              applyChargeGrants('priority', baseLoopGateCtx, { stealth });
               const preStealthGateCtx = { ...baseLoopGateCtx, wasCharged: skillWasCharged };
               if (sk.loop.grantsStealth) {
                 stealth[i] = true;
@@ -7041,6 +7047,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
                 getEnemyStatusCount,
               };
 
+              applyChargeGrants('beforeAdvance', loopGateCtx, { stealth });
               for (const adv of sk.loop.notesAdvance) {
                 if (adv.gate && !evalLoopClauseGate(adv.gate, loopGateCtx)) continue;
                 if (!evalNotesAdvanceExtraGate(sk, adv, loopGateCtx)) continue;
@@ -7346,16 +7353,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
                   });
                 }
               }
-              for (const cg of (sk.loop.chargeGrant || []).filter((x) => !x.priority)) {
-                if (cg.gate && !evalLoopClauseGate(cg.gate, loopGateCtx)) continue;
-                const tgts = resolveLoopTargets(cg.target, i, members, positions, active, targetCtx);
-                for (const ti of tgts) {
-                  grantChargeState(ti, cg.uses || (cg.isSuperCharge ? 2 : 1), Boolean(cg.isSuperCharge));
-                  gainedCharge = true;
-                  markSisterTrigger('charge_gained');
-                  chargeGrantedTo.push(`${members[ti].char}${cg.isSuperCharge ? '(超蓄)' : ''}`);
-                }
-              }
+              applyChargeGrants('normal', loopGateCtx, targetCtx);
               // Priority self Super Charge (e.g. 聖沙|サマーエクラエル `2回行動まで・優先発動`) consumes 1 action at the end of this casting turn, leaving 1 action for next turn!
               if (prioritySelfChargeGranted) {
                 consumeOneChargeAction(i);
