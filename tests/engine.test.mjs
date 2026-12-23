@@ -4549,6 +4549,43 @@ test('Position / Lane / Rank Judgment: distinct-CT front_nth & backmost multi-un
   assert.equal(atkPctOf(4), 0, 'Pos 5 (フィオナ) receives NONE of the lane/self buffs');
 });
 
+test('聖沙 EX2 / EX2+ grants Charge to the backmost group before advancing selected allies', () => {
+  const team = createEmptyTeam('聖沙 EX2');
+  team.members = [
+    { char: 'フィオナ《魔王》', face: '星を見るもの', tier: 'C3' },
+    { char: '聖沙', face: 'サマーエクラエル', tier: 'C3' },
+    { char: 'ルルゥ', face: '炎宿せし宝石', tier: 'C3' },
+    { char: 'シズハ《心願》', face: '聖杯の真魔法少女', tier: 'C3' },
+    { char: 'ヴィーナス', face: '夏空の一番星', tier: 'C3' },
+  ];
+  const run = (skill, luluCt = 4) => simulateTimeline(dbIndex, team, {
+    timeStopReady: true,
+    members: [{}, { startAwake: skill.startsWith('EX2+') }],
+    timeline: {
+      initExOverride: 400,
+      initPositions: [0, 0, luluCt, 4, 0],
+      defaultActions: ['EX2', skill, 'EX1', 'EX2', '普攻'],
+      stepOverrides: { 1: { leader: 1 } },
+      steps: 5,
+    },
+  }).steps;
+
+  // 聖沙 pulls only シズハ, then フィオナ brings ルルゥ forward to join her.
+  for (const skill of ['EX2', 'EX2（强化）', 'EX2+', 'EX2+（强化）']) {
+    const [cast, next] = run(skill);
+    assert.equal(cast.actions[0].executed, skill);
+    assert.deepEqual(cast.actions[0].notesEvents.map(e => e.slotIdx), [3]);
+    assert.deepEqual(cast.chargedAfter, ['', 'super', 'normal', 'normal', ''], skill);
+    assert.deepEqual(next.actions.map(a => a.attackedWithCharge), [true, true]);
+    assert.deepEqual(next.chargeUsesAfter, [0, 1, 0, 0, 0]);
+    assert.equal(next.uniqueStateAfter[1].gauge, cast.uniqueStateAfter[1].gauge + 2);
+    for (const a of next.actions) assert.equal(a.gain, calcActionExGain(a.effExUp, 'chargedNormal'));
+  }
+
+  // Moving シズハ from 4 to 1 CT must not transfer her Charge to ルルゥ at 2 CT.
+  assert.deepEqual(run('EX2', 2)[0].chargedAfter, ['', 'super', '', 'normal', '']);
+});
+
 test('Charge grant & EX judgment: same-unison/next-CT chargedNormal EX, EX absorb/cost-reduce gates, Super Charge (2-action +200% ATK) & Apollo subAttr bullets', () => {
   // 1. Same-unison Charge grant -> trailing actors immediately get chargedNormal (+25% EX), Charge-gated +100 EX absorb, Charge-gated -30 EX cost buff, and awake gauge!
   const sameUniTeam = {
