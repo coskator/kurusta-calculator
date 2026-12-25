@@ -1765,6 +1765,7 @@ function evalLoopClauseGate(gate, ctx) {
   const {
     members = [],
     active = [],
+    casterIdx = -1,
     rush = 0,
     activeCount = 1,
     fohActive = true,
@@ -1774,13 +1775,26 @@ function evalLoopClauseGate(gate, ctx) {
     wasCharged = false,
     wasStealth = false,
     wasAwake = false,
+    skillUseCount = 1,
+    assumeStunBreak = false,
+    stunnedEnemies = null,
+    starMarkLv = 0,
+    bellLv = null,
+    preCastEx = null,
   } = ctx || {};
   if (gate.foh && !fohActive) return false;
   if (gate.overheal && !overhealActive) return false;
   if (gate.healDrive && !healDriveActive) return false;
   if (gate.awake && !wasAwake) return false;
   if (gate.minRush != null && rush < gate.minRush) return false;
-  if (gate.minUnison != null && activeCount < gate.minUnison) return false;
+  if (gate.minUnison != null) {
+    if (Array.isArray(gate.unisonFilter) && gate.unisonFilter.length > 0 && Array.isArray(active) && active.length > 0) {
+      const matchUni = active.filter((idx) => members[idx]?.valid && memberMatchesFilter(members[idx], gate.unisonFilter)).length;
+      if (matchUni < gate.minUnison) return false;
+    } else if (activeCount < gate.minUnison) {
+      return false;
+    }
+  }
   if (gate.minUnisonDistinctAttr != null) {
     const uniAttrs = new Set(
       (active || [])
@@ -1793,8 +1807,35 @@ function evalLoopClauseGate(gate, ctx) {
     const hasSub = members.some((m) => m?.valid && m.subAttr === gate.partySubAttr);
     if (!hasSub) return false;
   }
+  if (gate.minSubAttrAllies != null) {
+    const subCnt = members.filter((m) => m?.valid && Boolean(m.subAttr)).length;
+    if (subCnt < gate.minSubAttrAllies) return false;
+  }
   if (gate.charged && !wasCharged) return false;
   if (gate.stealth && !wasStealth) return false;
+  if (gate.minEx != null && preCastEx != null && preCastEx < gate.minEx) return false;
+  if (gate.minSkillUse != null && skillUseCount < gate.minSkillUse) return false;
+  if (gate.onEnemyStun && !assumeStunBreak) return false;
+  if (gate.minStunnedEnemies != null) {
+    const stCnt = stunnedEnemies != null ? Number(stunnedEnemies) : assumeStunBreak ? 5 : 0;
+    if (stCnt < gate.minStunnedEnemies) return false;
+  }
+  if (gate.minStarMarkLv != null && starMarkLv < gate.minStarMarkLv) return false;
+  if (gate.minBellLv != null && (bellLv == null || bellLv < gate.minBellLv)) return false;
+  if (gate.darkDistinctProfessions != null) {
+    const darkProfs = new Set(
+      (members || [])
+        .filter((m) => m?.valid && (m.attribute === '闇' || m.subAttr === '闇' || m.god) && m.profession)
+        .map((m) => m.profession)
+    );
+    if (darkProfs.size < gate.darkDistinctProfessions) return false;
+  }
+  if (gate.left2SameProf) {
+    const cPos = casterIdx >= 0 ? members[casterIdx]?.position ?? casterIdx + 1 : -1;
+    const left1 = members.find((m, idx) => m?.valid && (m.position ?? idx + 1) === cPos - 1);
+    const left2 = members.find((m, idx) => m?.valid && (m.position ?? idx + 1) === cPos - 2);
+    if (!left1 || !left2 || !left1.profession || left1.profession !== left2.profession) return false;
+  }
   if (gate.minDistinctAttr != null && distinctAttrCount < gate.minDistinctAttr) return false;
   if (gate.minDistinctProf != null) {
     const profs = new Set(members.filter((m) => m?.valid && m.profession).map((m) => m.profession));
@@ -1993,43 +2034,8 @@ function getNotesAdvanceValue(advEntry, targetMember, mode = 'min', casterMember
 }
 
 function evaluateExGainEntry(eg, ctx) {
-  const {
-    members,
-    casterIdx = -1,
-    rush = 0,
-    fohActive = true,
-    wasCharged = false,
-    wasStealth = false,
-    skillUseCount = 1,
-    assumeStunBreak = false,
-    starMarkLv = 0,
-    distinctAttrCount = 5,
-  } = ctx;
-  const g = eg.gate;
-  if (g) {
-    if (g.minRush != null && rush < g.minRush) return 0;
-    if (g.foh && !fohActive) return 0;
-    if (g.charged && !wasCharged) return 0;
-    if (g.stealth && !wasStealth) return 0;
-    if (g.minSkillUse != null && skillUseCount < g.minSkillUse) return 0;
-    if (g.onEnemyStun && !assumeStunBreak) return 0;
-    if (g.minStarMarkLv != null && starMarkLv < g.minStarMarkLv) return 0;
-    if (g.darkDistinctProfessions != null) {
-      const darkProfs = new Set(
-        (members || [])
-          .filter((m) => m?.valid && (m.attribute === '闇' || m.subAttr === '闇' || m.god) && m.profession)
-          .map((m) => m.profession)
-      );
-      if (darkProfs.size < g.darkDistinctProfessions) return 0;
-    }
-    if (g.allyCount) {
-      const flt = g.allyCount.filter || [];
-      const cnt = members.filter((m) =>
-        m?.valid && (g.allyCount.matchAll ? flt.every((tag) => memberMatchesSingleTag(m, tag)) : memberMatchesFilter(m, flt))
-      ).length;
-      if (cnt < g.allyCount.min) return 0;
-    }
-  }
+  const { members, casterIdx = -1, distinctAttrCount = 5 } = ctx;
+  if (eg.gate && !evalLoopClauseGate(eg.gate, ctx)) return 0;
   if (eg.kind === 'absorb_atk_scaled') {
     const caster = casterIdx >= 0 ? members?.[casterIdx] : null;
     const baseAtk = Number(caster?.tierStats?.atk || caster?.baseAtk || 0);
@@ -2461,20 +2467,8 @@ function formatSisterActiveEventText(sSpec, loopEvents = []) {
 
 // Evaluate a parsed exCostReduce entry (gate + multiplier) to concrete flat/pct value
 function evalExCostReduceEntry(er, ctx) {
-  const { members, rush = 0, activeCount = 1, fohActive = true, enemyCount = 5, skillUseCount = 1, wasCharged = false, bellLv = null } = ctx;
-  if (er.gate) {
-    if (er.gate.allyCount) {
-      const cnt = members.filter((m) => m?.valid && memberMatchesFilter(m, er.gate.allyCount.filter)).length;
-      if (cnt < er.gate.allyCount.min) return 0;
-    }
-    if (er.gate.minRush != null && rush < er.gate.minRush) return 0;
-    if (er.gate.minSkillUse != null && skillUseCount < er.gate.minSkillUse) return 0;
-    if (er.gate.minUnison != null && activeCount < er.gate.minUnison) return 0;
-    if (er.gate.minBellLv != null && (bellLv == null || bellLv < er.gate.minBellLv)) return 0;
-    if (er.gate.foh && !fohActive) return 0;
-    if (er.gate.charged && !wasCharged) return 0;
-    if (er.gate.partySubAttr && !members.some((m) => m?.valid && m.subAttr === er.gate.partySubAttr)) return 0;
-  }
+  const { members, activeCount = 1, enemyCount = 5, skillUseCount = 1 } = ctx;
+  if (er.gate && !evalLoopClauseGate(er.gate, ctx)) return 0;
   if (er.kind === 'ally_count') {
     const cnt = members.filter((m) => m?.valid && memberMatchesFilter(m, er.countFilter || [])).length;
     return er.value * cnt;
@@ -2615,6 +2609,8 @@ function simulateSteadyExCostReduceByBeat(beats, members, dbIndex, ctInterval, c
   const raidEnemies = ctx?.raidEnemies ?? 5;
   const beatCasterCharged = ctx?.beatCasterCharged || [];
   const initCounters = ctx?.initCounters || null;
+  const steadyStealth = ctx?.steadyStealth || [];
+  const stunnedEnemies = ctx?.stunnedEnemies ?? 0;
 
   for (let pass = 0; pass < totalPasses; pass++) {
     const isRecordPass = pass === totalPasses - 1;
@@ -2671,12 +2667,17 @@ function simulateSteadyExCostReduceByBeat(beats, members, dbIndex, ctInterval, c
             : Math.max(4, (slotInit?.priorEx2 || 0) + 4);
           const val = evalExCostReduceEntry(er, {
             members,
+            active: activeIndices,
+            casterIdx: si,
             rush,
             activeCount: activeIndices.length,
             fohActive,
+            overhealActive: fohActive,
             enemyCount: raidEnemies,
             skillUseCount: steadySkillUseCount,
             wasCharged: Boolean(beatCasterCharged[bi]?.[si]),
+            wasStealth: Boolean(steadyStealth[si]),
+            stunnedEnemies,
             bellLv: slotInit?.kind === 'bell_lv' ? slotInit.value : (m.starAbility?.startBellLv ?? 0),
           });
           if (val <= 0) continue;
@@ -3385,11 +3386,30 @@ export function analyzeSteadyLoop(dbIndex, team, loopConfig, damageEval = null, 
     dbIndex,
     steadyChargeCtx
   );
+  // Pre-scan steady-cycle stealth grants so stealth gates & stealth_allies pulls resolve accurately in steady mode
+  const steadyStealth = [false, false, false, false, false];
+  const preDummyPos = [1, 2, 3, 4, 5];
+  for (const b of beats) {
+    const bActive = b.actions.map((a) => a.slotIdx);
+    for (const a of b.actions || []) {
+      const m = members[a.slotIdx];
+      if (!m?.valid || a.action === '普攻' || a.action === '蓄力' || a.action === 'Unison') continue;
+      const sk = dbIndex.skillByKey.get(`${m.cardKey}|${a.action}`);
+      if (!sk?.loop) continue;
+      if (sk.loop.grantsStealth) steadyStealth[a.slotIdx] = true;
+      for (const sg of sk.loop.stealthGrant || []) {
+        const sTgts = resolveLoopTargets(sg.target, a.slotIdx, members, preDummyPos, bActive, { stealth: steadyStealth });
+        for (const ti of sTgts) steadyStealth[ti] = true;
+      }
+    }
+  }
   const steadyInitCounters = resolveSlotInitialCounters(members, loopConfig);
   const { beatCostBuffs, positionCostCaveats } = simulateSteadyExCostReduceByBeat(beats, members, dbIndex, ctInterval, {
     rush: steadyRush,
     fohActive: fohActive || steadyHealDriveOn,
     raidEnemies,
+    stunnedEnemies,
+    steadyStealth,
     beatCasterCharged,
     initCounters: steadyInitCounters.perSlot,
   });
@@ -3735,22 +3755,6 @@ export function analyzeSteadyLoop(dbIndex, team, loopConfig, damageEval = null, 
     }
   }
 
-  // Pre-scan steady-cycle stealth grants so stealth_allies pulls (ヒトリ EX1 / ジャクリーヌ EX2) resolve accurately in steady mode
-  const steadyStealth = [false, false, false, false, false];
-  for (const b of beats) {
-    const bActive = b.actions.map((a) => a.slotIdx);
-    for (const a of b.actions || []) {
-      const m = members[a.slotIdx];
-      if (!m?.valid || a.action === '普攻' || a.action === '蓄力' || a.action === 'Unison') continue;
-      const sk = dbIndex.skillByKey.get(`${m.cardKey}|${a.action}`);
-      if (!sk?.loop) continue;
-      if (sk.loop.grantsStealth) steadyStealth[a.slotIdx] = true;
-      for (const sg of sk.loop.stealthGrant || []) {
-        const sTgts = resolveLoopTargets(sg.target, a.slotIdx, members, dummyPos, bActive, { stealth: steadyStealth });
-        for (const ti of sTgts) steadyStealth[ti] = true;
-      }
-    }
-  }
   const steadyPartyHpPct = fohActive || steadyHealDriveOn ? 300 : 100;
 
   for (const beat of beats) {
@@ -3818,13 +3822,19 @@ export function analyzeSteadyLoop(dbIndex, team, loopConfig, damageEval = null, 
             } else {
               skGain += evaluateExGainEntry(eg, {
                 members,
+                active: activeIndices,
+                activeCount,
                 casterIdx: act.slotIdx,
                 skillObj: sk,
                 rush: steadyRush,
                 fohActive: fohActive || steadyHealDriveOn,
+                overhealActive: fohActive || steadyHealDriveOn,
+                healDriveActive: steadyHealDriveOn,
                 wasCharged: isCasterCharged,
+                wasStealth: Boolean(steadyStealth[act.slotIdx]),
                 skillUseCount: 4,
                 assumeStunBreak: Boolean(steady.assumeStunBreak),
+                stunnedEnemies,
                 starMarkLv: steadyStarMarkLv,
                 distinctAttrCount,
               });
@@ -7188,6 +7198,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
               const loopGateCtx = {
                 members,
                 active,
+                casterIdx: i,
                 rush,
                 activeCount: active.length,
                 fohActive: isFohLive(),
@@ -7197,6 +7208,8 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
                 wasCharged: skillWasCharged,
                 wasStealth: wasStealthNow,
                 wasAwake: wasAwakeAtCast,
+                stunnedEnemies: stepStunnedEnemies,
+                preCastEx: exGauge + spent,
                 enemyCount: raidEnemies,
                 getEnemyStatusCount,
               };
@@ -7492,15 +7505,25 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
                 }
                 const val = evalExCostReduceEntry(er, {
                   members,
+                  active,
+                  casterIdx: i,
                   rush,
                   activeCount: active.length,
                   fohActive: isFohLive(),
+                  overhealActive: isOverhealLive(),
+                  healDriveActive: healDriveRemainingCt > 0,
                   enemyCount: raidEnemies,
                   skillUseCount: getLiveSkillUseCount(i, sk, executed),
                   wasCharged: skillWasCharged,
+                  wasStealth: wasStealthNow,
+                  stunnedEnemies: stepStunnedEnemies,
+                  preCastEx: exGauge + spent,
                   bellLv: bellLvAtCast,
                 });
                 if (val <= 0) continue;
+                if (er.gate?.stealth && String(er.raw || '').includes('ステルス状態を解除')) {
+                  stealth[i] = false;
+                }
                 const tgts = resolveLoopTargets(er.target, i, members, positions, active);
                 for (const ti of tgts) {
                   buffs[ti].push({
@@ -7542,15 +7565,22 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
                   const curDistAttr = getDistinctAttrCount();
                   const g = evaluateExGainEntry(eg, {
                     members,
+                    active,
+                    activeCount: active.length,
                     casterIdx: i,
                     skillObj: sk,
                     rush,
                     fohActive: isFohLive(),
+                    overhealActive: isOverhealLive(),
+                    healDriveActive: healDriveRemainingCt > 0,
                     wasCharged: skillWasCharged,
                     wasStealth: wasStealthNow,
                     skillUseCount: getLiveSkillUseCount(i, sk, executed),
                     assumeStunBreak: stunBreakNow,
+                    stunnedEnemies: stepStunnedEnemies,
                     starMarkLv: starMark.active ? starMark.lv : 0,
+                    bellLv: bellLvAtCast,
+                    preCastEx: exGauge + spent,
                     distinctAttrCount: curDistAttr,
                   });
                   if (g > 0) {

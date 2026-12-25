@@ -1068,20 +1068,22 @@ function evaluateDynamicEffectParams(skillObj, eff, slotIndex, partyMeta, damage
       }
       const mDiffMain = pTxt.match(/異なるメイン属性の味方が(\d+)体以上/);
       if (mDiffMain) return (partyMeta.effectiveMainAttrCount || 0) >= Number(mDiffMain[1]);
-      const mAndCnt = pTxt.match(/神族かつ光属性の味方を(\d+)体以上/);
-      if (mAndCnt) {
-        const cnt = partyMeta.slots.filter(
-          (sl) => sl.validCard && (sl.race1 === '神族' || sl.race2 === '神族') && (sl.attribute === '光' || sl.effectiveSubAttr === '光' || sl.effectiveGod)
-        ).length;
-        return cnt >= Number(mAndCnt[1]);
-      }
-      const mOrCnt = pTxt.match(/(?:自身を含む)?(.+?)の味方を(\d+)体以上編成/);
-      if (mOrCnt) {
-        const rawGrp = mOrCnt[1];
-        const reqN = Number(mOrCnt[2]);
+      const mCnt = pTxt.match(/(?:自身を含む)?(.+?)の味方(?:を|が)(\d+)体以上/);
+      if (mCnt) {
+        const rawGrp = mCnt[1];
+        const reqN = Number(mCnt[2]);
         const tags = [];
         for (const a of ATTRIBUTES) if (rawGrp.includes(`${a}属性`)) tags.push(a);
         for (const r of ['人間', '神族', '魔族']) if (rawGrp.includes(r)) tags.push(r);
+        for (const [pNorm, pAlias] of [
+          ['アタック', 'アタックタイプ'],
+          ['ディフェンス', 'ディフェンスタイプ'],
+          ['ヒール', 'ヒールタイプ'],
+          ['スピード', 'スピードタイプ'],
+          ['サポート', 'サポートタイプ'],
+        ]) {
+          if (rawGrp.includes(pAlias)) tags.push(pNorm);
+        }
         for (const atk of ['斬撃', '打撃', '魔法']) if (rawGrp.includes(atk)) tags.push(atk);
         for (const b of ['流星学園附属', '新星学園', '流星学園', '守護天使', 'コラプサー', '極星学園', 'ネビュラ']) {
           if (rawGrp.includes(b)) {
@@ -1090,7 +1092,10 @@ function evaluateDynamicEffectParams(skillObj, eff, slotIndex, partyMeta, damage
           }
         }
         if (tags.length > 0) {
-          const ok = countMatchingMembers(partyMeta.slots, tags, false) >= reqN;
+          const isAnd = rawGrp.includes('かつ') && tags.length >= 2;
+          const ok = isAnd
+            ? partyMeta.slots.filter((sl) => sl.validCard && tags.every((t) => countMatchingMembers([sl], [t], false) > 0)).length >= reqN
+            : countMatchingMembers(partyMeta.slots, tags, false) >= reqN;
           // フィオナ|初日の出: "光5体以上編成しているまたは自身を含む異なる属性の味方を5体以上編成している時"
           if (!ok && pTxt.includes('または自')) {
             return (partyMeta.totalAttrCount || 0) >= reqN;

@@ -333,8 +333,23 @@ def _extract_leading_gate(clause: str) -> tuple[dict, str]:
             gate["healDrive"] = True
         if m_r := re.search(r"ラッシュ(\d+)以上", cond):
             gate["minRush"] = int(m_r.group(1))
-        if m_u := re.search(r"味方(?:と)?(\d+)体以上ユニゾン", cond):
+        if m_u := re.search(r"(?:自身を含む)?([^、,]*?)の味方(?:と)?(\d+)体以上ユニゾン", cond):
+            gate["minUnison"] = int(m_u.group(2))
+            u_flt = _extract_filter(m_u.group(1))
+            if u_flt:
+                gate["unisonFilter"] = u_flt
+        elif m_u := re.search(r"味方(?:と)?(\d+)体以上ユニゾン", cond):
             gate["minUnison"] = int(m_u.group(1))
+        if m_ex := re.search(r"EXゲージが(\d+)以上の状態で使用", cond):
+            gate["minEx"] = int(m_ex.group(1))
+        if "左2レーンにいる味方2体のタイプが同じ" in cond:
+            gate["left2SameProf"] = True
+        if m_sub := re.search(r"サブ属性が付与されている味方が(\d+)体以上", cond):
+            gate["minSubAttrAllies"] = int(m_sub.group(1))
+        if m_st := re.search(r"スタンしている敵の数が(\d+)体以上", cond):
+            gate["minStunnedEnemies"] = int(m_st.group(1))
+        elif "敵スタンゲージ0" in cond:
+            gate["minStunnedEnemies"] = 1
         if m_ac := re.search(r"([^、,]+?)の味方を(\d+)体以上編成", cond):
             flt = _extract_filter(m_ac.group(1))
             if flt:
@@ -557,8 +572,8 @@ def parse_loop_effects(skill_label: str, text: str, is_sister: bool = False) -> 
     bullet_block_gate = {}
 
     for cl in clauses:
-        # Ignore reactive on-hit / barrier-broken / enemy-action passive triggers (not immediate on cast)
-        if "バリアが削られる度に" in cl or "敵の行動終了後" in cl:
+        # Ignore reactive on-hit / barrier-broken / enemy-action / rumble-win / counter triggers (not immediate on cast)
+        if "バリアが削られる度に" in cl or "敵の行動終了後" in cl or "ランブルトリガー" in cl or "カウンター[" in cl:
             continue
         # Ignore note footnotes starting with ※ unless EX還元, 開花の恩寵, 激励 (returnPos), 螺旋の恩寵 (move speed), or 纏雷の恩寵
         if (
@@ -978,7 +993,12 @@ def parse_loop_effects(skill_label: str, text: str, is_sister: bool = False) -> 
             # Parse optional gating condition on this reduction buff (inherit cl_gate for charged / partySubAttr / etc.)
             gate = dict(cl_gate) if cl_gate else {}
             if m_gcnt := re.search(r"([^、,]+?)の味方を(\d+)体以上編成している時", cl):
-                gate["allyCount"] = {"filter": _extract_filter(m_gcnt.group(1)), "min": int(m_gcnt.group(2))}
+                flt = _extract_filter(m_gcnt.group(1))
+                if flt:
+                    ac_obj = {"filter": flt, "min": int(m_gcnt.group(2))}
+                    if "かつ" in m_gcnt.group(1) and len(flt) >= 2:
+                        ac_obj["matchAll"] = True
+                    gate["allyCount"] = ac_obj
             if m_grush := re.search(r"ラッシュ(\d+)以上の時", cl):
                 gate["minRush"] = int(m_grush.group(1))
             if m_gminu := re.search(r"使用が(\d+)回目以降", cl):
@@ -1050,9 +1070,10 @@ def parse_loop_effects(skill_label: str, text: str, is_sister: bool = False) -> 
                 rush_gain.append({"mode": "flat", "value": int(m_rg.group(1)), "raw": cl})
         elif "ラッシュ増加数が倍" in cl:
             m_d = re.search(r"[（(](\d+)CT[）)]", cl)
+            rg_tgt = {"scope": "self", "filter": []} if "自身の通常攻撃" in cl_body else tgt
             rush_gain.append({
                 "mode": "double",
-                "target": tgt,
+                "target": rg_tgt,
                 "value": 2,
                 "durationCt": int(m_d.group(1)) if m_d else 5,
                 "gate": dict(cl_gate) if cl_gate else None,

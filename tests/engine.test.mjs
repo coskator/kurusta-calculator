@@ -10876,3 +10876,443 @@ test('Pull audit v3.2.7: [SIS] アナ【新春】 full-party pull, トリュフ�
   assert.equal(steadyRes.members[1].totalShortenPct, 0, 'Steady Sister ルルカ【Xmas】 CT shorten does NOT leak to non-Thunder/non-Demon slot 1');
   assert.ok(steadyRes.members[2].totalShortenPct > 0, 'Steady Sister ルルカ【Xmas】 CT shorten DOES apply to Demon slot 2');
 });
+
+test('v3.2.8 deep audit: reactive Rumble Trigger exclusion, RushDouble gates/targets, EX cost reduce gates & filtered Unison', () => {
+  const noEnch = { enchantType: '无', enchantVal: 0, normalEnchants: [{ type: '无', val: 0 }, { type: '无', val: 0 }, { type: '无', val: 0 }] };
+  // 1. クーシェン|空神メイド化計画 EX1: reactive ランブルトリガー[節制] must NOT grant immediate EX cost reduction on cast
+  const kushanEx1 = dbIndex.skillByKey.get('クーシェン|空神メイド化計画|EX1');
+  assert.ok(kushanEx1, 'クーシェン|空神メイド化計画|EX1 exists');
+  assert.equal((kushanEx1.loop?.exCostReduce || []).length, 0, 'Rumble Trigger clause is excluded from immediate on-cast exCostReduce');
+  const tlKushan = simulateTimeline(
+    dbIndex,
+    {
+      name: 'KushanRumbleTest',
+      autoBaseStats: true,
+      members: [
+        { char: 'クーシェン', face: '空神メイド化計画', tier: 'C3', ...noEnch },
+        { char: 'フィオナ', face: '流星の姫君', tier: 'C3', ...noEnch },
+        { char: '', face: '', tier: 'C3' },
+        { char: '', face: '', tier: 'C3' },
+        { char: '', face: '', tier: 'C3' },
+      ],
+      sister1: '',
+      sister2: '',
+    },
+    {
+      timeStopReady: true,
+      members: [0, 1, 2, 3, 4].map(() => ({ tier: 'C3', limitBreakReducePct: 0 })),
+      timeline: {
+        steps: 2,
+        initExOverride: 400,
+        initPositions: [1, 15],
+        defaultActions: ['EX1', '普攻', '普攻', '普攻', '普攻'],
+      },
+    }
+  );
+  // Step 1 casts EX1 (cost 100); Step 2 casts EX1 again -> MUST still cost 100 (not 96/90 from fake Rumble Trigger)
+  assert.equal(tlKushan.steps[1].actions[0].spent, 100, 'クーシェン EX1 does NOT reduce next EX cost via reactive Rumble Trigger');
+
+  // 2. ウルスラ|愛の伝道者 EX1: targets SELF (not left-2) ONLY when left-2 allies exist & share the same profession
+  const buildUrsulaTl = (left1Char, left1Face, left2Char, left2Face) =>
+    simulateTimeline(
+      dbIndex,
+      {
+        name: 'UrsulaLeft2Prof',
+        autoBaseStats: true,
+        members: [
+          { char: left1Char, face: left1Face, tier: 'C3', ...noEnch },
+          { char: left2Char, face: left2Face, tier: 'C3', ...noEnch },
+          { char: 'ウルスラ', face: '愛の伝道者', tier: 'C3', ...noEnch },
+          { char: '', face: '', tier: 'C3' },
+          { char: '', face: '', tier: 'C3' },
+        ],
+        sister1: '',
+        sister2: '',
+      },
+      {
+        timeStopReady: true,
+        members: [0, 1, 2, 3, 4].map(() => ({ tier: 'C3' })),
+        timeline: {
+          steps: 3,
+          initExOverride: 400,
+          initRush: 0,
+          initPositions: [2, 12, 1],
+          defaultActions: ['普攻', '普攻', '普攻', '普攻', '普攻'],
+          stepOverrides: { '1': { actions: { 2: 'EX1' } } },
+        },
+      }
+    );
+  // Same profession on left-2 (both サポート: ルリエル|加護の角笛 & コハルコ|正義のハッカー) -> slot 0 normal adds +1 (NOT doubled!), slot 2 next normal adds +2 (doubled!)
+  const tlUrsulaSame = buildUrsulaTl('ルリエル', '加護の角笛', 'コハルコ', '正義のハッカー');
+  assert.equal(tlUrsulaSame.steps[1].rushAfter - tlUrsulaSame.steps[1].rushBefore, 1, 'Left-2 ally does NOT receive ウルスラ EX1 rushDouble');
+  const tlUrsulaSelfCheck = simulateTimeline(
+    dbIndex,
+    {
+      name: 'UrsulaSelfCheck',
+      autoBaseStats: true,
+      members: [
+        { char: 'ルリエル', face: '加護の角笛', tier: 'C3', ...noEnch },     // サポート
+        { char: 'コハルコ', face: '正義のハッカー', tier: 'C3', ...noEnch }, // サポート (same!)
+        { char: 'ウルスラ', face: '愛の伝道者', tier: 'C3', ...noEnch },
+        { char: '', face: '', tier: 'C3' },
+        { char: '', face: '', tier: 'C3' },
+      ],
+      sister1: '',
+      sister2: '',
+    },
+    {
+      timeStopReady: true,
+      members: [0, 1, 2, 3, 4].map(() => ({ tier: 'C3' })),
+      timeline: {
+        steps: 2,
+        initExOverride: 400,
+        initRush: 0,
+        initPositions: [10, 10, 1],
+        defaultActions: ['普攻', '普攻', '普攻', '普攻', '普攻'],
+        stepOverrides: { '1': { actions: { 2: 'EX1' }, returnCt: { 2: 3 } } },
+      },
+    }
+  );
+  assert.equal(tlUrsulaSelfCheck.steps[1].rushAfter - tlUrsulaSelfCheck.steps[1].rushBefore, 2, 'ウルスラ EX1 grants self rushDouble (+2 on normal) when left-2 share same profession');
+
+  const tlUrsulaDiff = simulateTimeline(
+    dbIndex,
+    {
+      name: 'UrsulaDiffProf',
+      autoBaseStats: true,
+      members: [
+        { char: 'ルリエル', face: '加護の角笛', tier: 'C3', ...noEnch },      // サポート
+        { char: 'フィオナ', face: '流星の姫君', tier: 'C3', ...noEnch },      // アタック (different!)
+        { char: 'ウルスラ', face: '愛の伝道者', tier: 'C3', ...noEnch },
+        { char: '', face: '', tier: 'C3' },
+        { char: '', face: '', tier: 'C3' },
+      ],
+      sister1: '',
+      sister2: '',
+    },
+    {
+      timeStopReady: true,
+      members: [0, 1, 2, 3, 4].map(() => ({ tier: 'C3' })),
+      timeline: {
+        steps: 2,
+        initExOverride: 400,
+        initRush: 0,
+        initPositions: [10, 10, 1],
+        defaultActions: ['普攻', '普攻', '普攻', '普攻', '普攻'],
+        stepOverrides: { '1': { actions: { 2: 'EX1' }, returnCt: { 2: 3 } } },
+      },
+    }
+  );
+  assert.equal(tlUrsulaDiff.steps[1].rushAfter - tlUrsulaDiff.steps[1].rushBefore, 1, 'ウルスラ EX1 does NOT grant self rushDouble when left-2 professions differ');
+
+  // 3. グレイス|蝶妖精の蒼騎士 EX1: rushDouble requires pre-cast EX >= 300
+  const runGraceTl = (initEx) =>
+    simulateTimeline(
+      dbIndex,
+      {
+        name: 'GraceMinEx',
+        autoBaseStats: true,
+        members: [
+          { char: 'グレイス', face: '蝶妖精の蒼騎士', tier: 'C3', ...noEnch },
+          { char: '', face: '', tier: 'C3' },
+          { char: '', face: '', tier: 'C3' },
+          { char: '', face: '', tier: 'C3' },
+          { char: '', face: '', tier: 'C3' },
+        ],
+        sister1: '',
+        sister2: '',
+      },
+      {
+        timeStopReady: true,
+        members: [0, 1, 2, 3, 4].map(() => ({ tier: 'C3' })),
+        timeline: {
+          steps: 2,
+          initExOverride: initEx,
+          initRush: 0,
+          initPositions: [1],
+          defaultActions: ['普攻', '普攻', '普攻', '普攻', '普攻'],
+          stepOverrides: { '1': { actions: { 0: 'EX1' }, returnCt: { 0: 3 } } },
+        },
+      }
+    );
+  assert.equal(runGraceTl(150).steps[1].rushAfter - runGraceTl(150).steps[1].rushBefore, 1, 'グレイス EX1 does NOT grant rushDouble when pre-cast EX < 300');
+  assert.equal(runGraceTl(350).steps[1].rushAfter - runGraceTl(350).steps[1].rushBefore, 2, 'グレイス EX1 grants rushDouble (+2 on normal) when pre-cast EX >= 300');
+
+  // 4. アナ|賀正ウェルカム EX1: exCostReduce gated by overheal (>100% HP) in Steady mode, and self-heals into overheal in Timeline mode
+  const anaTeam = {
+    name: 'AnaOverhealGate',
+    autoBaseStats: true,
+    members: [
+      { char: 'アナ', face: '賀正ウェルカム', tier: 'C3', ...noEnch }, // ヒール (1 healer -> -10 EX when overheal)
+      { char: '', face: '', tier: 'C3' },
+      { char: '', face: '', tier: 'C3' },
+      { char: '', face: '', tier: 'C3' },
+      { char: '', face: '', tier: 'C3' },
+    ],
+    sister1: '',
+    sister2: '',
+  };
+  const runAnaSteady = (foh) =>
+    analyzeSteadyLoop(dbIndex, anaTeam, {
+      timeStopReady: true,
+      members: [0, 1, 2, 3, 4].map(() => ({ tier: 'C3', limitBreakReducePct: 0 })),
+      timeline: { initHealDrive: 'off' },
+      steady: {
+        ctInterval: 1,
+        fohActive: foh,
+        beats: [{ name: '拍1', actions: [{ slotIdx: 0, action: 'EX1' }] }],
+      },
+    });
+  assert.equal(runAnaSteady(false).beats[0].spent, 100, 'Steady mode: アナ|賀正ウェルカム EX1 does NOT reduce next EX cost when overheal/FOH is OFF');
+  assert.equal(runAnaSteady(true).beats[0].spent, 90, 'Steady mode: アナ|賀正ウェルカム EX1 reduces next EX cost by 10 (1 healer) when overheal/FOH is ON');
+  const tlAnaHealOh = simulateTimeline(dbIndex, anaTeam, {
+    timeStopReady: true,
+    members: [0, 1, 2, 3, 4].map(() => ({ tier: 'C3', limitBreakReducePct: 0 })),
+    timeline: {
+      steps: 2,
+      initExOverride: 400,
+      fohActive: false,
+      initPositions: [1],
+      defaultActions: ['EX1', '普攻', '普攻', '普攻', '普攻'],
+    },
+  });
+  assert.equal(tlAnaHealOh.steps[1].actions[0].spent, 90, 'Timeline mode: アナ|賀正ウェルカム EX1 Clause-1 heal pushes party >100% HP -> Clause-4 triggers -10 EX');
+
+  // 5. シズル|元気溌剌狐古忍者 EX2: stealth gate + clears stealth on trigger
+  const shizuruTeam = {
+    name: 'ShizuruStealthGate',
+    autoBaseStats: true,
+    members: [
+      { char: 'シズル', face: '元気溌剌狐古忍者', tier: 'C3', ...noEnch },
+      { char: 'フィオナ', face: '流星の姫君', tier: 'C3', ...noEnch },
+      { char: '', face: '', tier: 'C3' },
+      { char: '', face: '', tier: 'C3' },
+      { char: '', face: '', tier: 'C3' },
+    ],
+    sister1: '',
+    sister2: '',
+  };
+  const tlShizNoStealth = simulateTimeline(dbIndex, shizuruTeam, {
+    timeStopReady: true,
+    members: [0, 1, 2, 3, 4].map(() => ({ tier: 'C3', limitBreakReducePct: 0 })),
+    timeline: {
+      steps: 2,
+      initExOverride: 400,
+      fohActive: false,
+      initPositions: [1, 15],
+      defaultActions: ['EX2', '普攻', '普攻', '普攻', '普攻'],
+    },
+  });
+  assert.equal(tlShizNoStealth.steps[1].actions[0].spent, 200, 'シズル EX2 without stealth does NOT grant -20 EX cost reduce');
+
+  const tlShizWithStealth = simulateTimeline(dbIndex, shizuruTeam, {
+    timeStopReady: true,
+    members: [0, 1, 2, 3, 4].map(() => ({ tier: 'C3', limitBreakReducePct: 0, extraExUpBuff: 300 })),
+    timeline: {
+      steps: 4,
+      initExOverride: 400,
+      fohActive: false,
+      initPositions: [1, 25],
+      defaultActions: ['EX2', '普攻', '普攻', '普攻', '普攻'],
+      stepOverrides: { '1': { actions: { 0: 'EX1' } }, '4': { actions: { 0: 'EX1' } } },
+    },
+  });
+  assert.equal(tlShizWithStealth.steps[1].actions[0].spent, 200, 'Step 2 EX2 pays full 200 and banks -20 while clearing stealth');
+  assert.equal(tlShizWithStealth.steps[2].actions[0].spent, 180, 'Step 3 EX2 consumes banked -20 (200->180)');
+  assert.equal(tlShizWithStealth.steps[3].actions[0].spent, 100, 'Step 4 EX1 pays full 100 (not 80) because Step 2 cleared stealth');
+
+  // 6. ソフィア|温かシーツおばけ EX2 (stunnedEnemies>=1), ジュエリー|日傘の花嫁探偵 EX2 (stunnedEnemies>=2), 舞亜|聖夜パティシエ EX2 (subAttrAllies>=2)
+  const runStunExReduce = (char, face, stunnedEnemies) =>
+    simulateTimeline(
+      dbIndex,
+      {
+        name: `StunEx_${char}`,
+        autoBaseStats: true,
+        members: [
+          { char, face, tier: 'C3', ...noEnch },
+          { char: '', face: '', tier: 'C3' },
+          { char: '', face: '', tier: 'C3' },
+          { char: '', face: '', tier: 'C3' },
+          { char: '', face: '', tier: 'C3' },
+        ],
+        sister1: '',
+        sister2: '',
+      },
+      {
+        timeStopReady: true,
+        members: [0, 1, 2, 3, 4].map(() => ({ tier: 'C3', limitBreakReducePct: 0 })),
+        timeline: {
+          steps: 2,
+          initExOverride: 400,
+          stunnedEnemies,
+          initPositions: [1],
+          defaultActions: ['EX2', '普攻', '普攻', '普攻', '普攻'],
+        },
+      }
+    );
+  assert.equal(runStunExReduce('ソフィア', '温かシーツおばけ', 0).steps[1].actions[0].spent, 200, 'ソフィア|温かシーツおばけ EX2 requires >=1 stunned enemy');
+  assert.equal(runStunExReduce('ソフィア', '温かシーツおばけ', 1).steps[1].actions[0].spent, 160, 'ソフィア|温かシーツおばけ EX2 grants -40 when >=1 stunned enemy');
+  assert.equal(runStunExReduce('ジュエリー', '日傘の花嫁探偵', 1).steps[1].actions[0].spent, 200, 'ジュエリー|日傘の花嫁探偵 EX2 requires >=2 stunned enemies');
+  assert.equal(runStunExReduce('ジュエリー', '日傘の花嫁探偵', 2).steps[1].actions[0].spent, 180, 'ジュエリー|日傘の花嫁探偵 EX2 grants -20 when >=2 stunned enemies');
+
+  const runMaiaSubAttr = (subAttrs) =>
+    simulateTimeline(
+      dbIndex,
+      {
+        name: 'MaiaSubAttr',
+        autoBaseStats: true,
+        members: [
+          { char: '舞亜', face: '聖夜パティシエ', tier: 'C3', ...noEnch },
+          { char: 'フィオナ', face: '流星の姫君', tier: 'C3', ...noEnch },
+          { char: 'ルリエル', face: '加護の角笛', tier: 'C3', ...noEnch },
+          { char: '', face: '', tier: 'C3' },
+          { char: '', face: '', tier: 'C3' },
+        ],
+        sister1: '',
+        sister2: '',
+      },
+      {
+        timeStopReady: true,
+        members: [0, 1, 2, 3, 4].map(() => ({ tier: 'C3', limitBreakReducePct: 0 })),
+        timeline: {
+          steps: 2,
+          initExOverride: 400,
+          initPositions: [1, 15, 15],
+          defaultActions: ['EX2', '普攻', '普攻', '普攻', '普攻'],
+        },
+      },
+      { partyMeta: { slots: subAttrs.map((sa) => ({ manualSubAttr: sa })) } },
+      null
+    );
+  assert.equal(runMaiaSubAttr(['炎', '', '', '', '']).steps[1].actions[0].spent, 200, '舞亜|聖夜パティシエ EX2 requires >=2 allies with subAttr');
+  assert.equal(runMaiaSubAttr(['炎', '水', '', '', '']).steps[1].actions[0].spent, 180, '舞亜|聖夜パティシエ EX2 grants -20 when >=2 allies have subAttr');
+
+  // 7. Filtered unison gates: トワ先生|聖夜に永遠の愛を EX2 (Thunder 3U) & エルデリーゼ|攻め攻めメイド！ EX1 (Human 2U)
+  const runTowaUnison = (thirdChar, thirdFace) =>
+    simulateTimeline(
+      dbIndex,
+      {
+        name: 'TowaThunder3U',
+        autoBaseStats: true,
+        members: [
+          { char: 'トワ先生', face: '聖夜に永遠の愛を', tier: 'C3', ...noEnch }, // 雷
+          { char: '梨緒', face: '霹靂の射手', tier: 'C3', ...noEnch },            // 雷
+          { char: thirdChar, face: thirdFace, tier: 'C3', ...noEnch },
+          { char: '', face: '', tier: 'C3' },
+          { char: '', face: '', tier: 'C3' },
+        ],
+        sister1: '',
+        sister2: '',
+      },
+      {
+        timeStopReady: true,
+        members: [0, 1, 2, 3, 4].map(() => ({ tier: 'C3', limitBreakReducePct: 0 })),
+        timeline: {
+          steps: 2,
+          initExOverride: 400,
+          initPositions: [1, 1, 1],
+          defaultActions: ['EX2', '普攻', '普攻', '普攻', '普攻'],
+        },
+      }
+    );
+  assert.equal(runTowaUnison('フィオナ', '流星の姫君').steps[1].actions[0].spent, 200, 'トワ先生 EX2 does NOT trigger -20 on 2 Thunder + 1 Light 3U');
+  assert.equal(runTowaUnison('シズル', '元気溌剌狐古忍者').steps[1].actions[0].spent, 180, 'トワ先生 EX2 triggers -20 on 3 Thunder 3U');
+
+  const runErdelieseUnison = (mateChar, mateFace) =>
+    simulateTimeline(
+      dbIndex,
+      {
+        name: 'ErdelieseHuman2U',
+        autoBaseStats: false,
+        members: [
+          { char: 'エルデリーゼ', face: '攻め攻めメイド！', tier: 'C3' }, // 人間
+          { char: mateChar, face: mateFace, tier: 'C3' },
+          { char: '', face: '', tier: 'C3' },
+          { char: '', face: '', tier: 'C3' },
+          { char: '', face: '', tier: 'C3' },
+        ],
+        sister1: '',
+        sister2: '',
+      },
+      {
+        timeStopReady: false,
+        members: [0, 1, 2, 3, 4].map(() => ({ tier: 'C3' })),
+        timeline: {
+          steps: 2,
+          ctMode: 'max',
+          initExOverride: 400,
+          initPositions: [1, 1],
+          defaultActions: ['EX1', '普攻', '普攻', '普攻', '普攻'],
+        },
+      }
+    );
+  const erdNonHuman = runErdelieseUnison('ルリエル', '加護の角笛'); // 神族 (not 人間)
+  const erdHuman = runErdelieseUnison('フィオナ', '流星の姫君');    // 人間
+  assert.ok(erdHuman.steps[0].posAfter[0] < erdNonHuman.steps[0].posAfter[0], `エルデリーゼ EX1 50% CT shorten triggers on Human 2U (posAfter ${erdHuman.steps[0].posAfter[0]}) but NOT on non-Human 2U (posAfter ${erdNonHuman.steps[0].posAfter[0]})`);
+
+  // 8. damageEngine.js evalFormationPrereqText: supports がN体以上, PROFESSIONS, and generic かつ AND formation counts
+  const makePrereqState = (members) => {
+    const st = createDefaultState();
+    st.activeTeamIndex = 0;
+    st.teams[0].autoBaseStats = true;
+    st.teams[0].members = members.map((m) => ({
+      char: m.char,
+      face: m.face,
+      tier: 'C3',
+      atk: 3000,
+      hp: 8000,
+      equipAtk: '',
+      equipHp: '',
+      equipExInit: '',
+      equipExUp: '',
+      equipCtDelta: '',
+      enchantType: '无',
+      enchantVal: 0,
+      normalEnchants: [{ type: '无', val: 0 }, { type: '无', val: 0 }, { type: '无', val: 0 }],
+    }));
+    st.skillRecords = [
+      {
+        char: 'シスター',
+        face: 'テスト',
+        skill: 'テスト',
+        uses: 1,
+        target: '自动',
+        overrides: {},
+      },
+    ];
+    return st;
+  };
+  // 2 Light+Support (ルリエル|加護の角笛 + コハルコ|正義のハッカー) -> meets AND prereq -> +100% ATK
+  const stPrereqPass = makePrereqState([
+    { char: 'ルリエル', face: '加護の角笛' },       // 光 + サポート
+    { char: 'コハルコ', face: '正義のハッカー' },   // 光 + サポート
+    { char: 'ヴィーナス', face: 'ハローフィクサー' }, // 光 + アタック
+    { char: '', face: '' },
+    { char: '', face: '' },
+  ]);
+  // 1 Light+Support (ルリエル) + 1 Light+Attack (ヴィーナス) + 1 Fire+Heal (アナ) -> only 1 slot satisfies BOTH 光 AND サポート -> fails AND prereq!
+  const stPrereqFail = makePrereqState([
+    { char: 'ルリエル', face: '加護の角笛' },         // 光 + サポート (matches both)
+    { char: 'ヴィーナス', face: 'ハローフィクサー' }, // 光 + アタック (only Light)
+    { char: 'アナ', face: '賀正ウェルカム' },         // 炎 + ヒール (neither)
+    { char: '', face: '' },
+    { char: '', face: '' },
+  ]);
+  // Inject a synthetic skill into dbIndex temporarily for evaluating custom caliber
+  const synthKey = 'シスター|テスト|テスト';
+  dbIndex.skillByKey.set(synthKey, {
+    key: synthKey,
+    char: 'シスター',
+    title: 'テスト',
+    skill: 'テスト',
+    effects: [{ slot: 1, type: '加攻', value: 100, condition: '全', caliber: '前提:光属性かつサポートタイプの味方が2体以上', refDefault: 1, cap: 0, durationCt: 30, refKind: 'single', refTags: [], dynamicFormula: null }],
+  });
+  try {
+    const resPass = evaluateDamage(dbIndex, stPrereqPass);
+    const resFail = evaluateDamage(dbIndex, stPrereqFail);
+    assert.equal(resPass.evaluatedRecords[0].slots[0].contrib, 100, 'evalFormationPrereqText matches 光属性かつサポートタイプの味方が2体以上 when 2 slots satisfy both');
+    assert.equal(resFail.evaluatedRecords[0].slots[0].contrib, 0, 'evalFormationPrereqText rejects 光属性かつサポートタイプの味方が2体以上 when <2 slots satisfy both');
+  } finally {
+    dbIndex.skillByKey.delete(synthKey);
+  }
+});

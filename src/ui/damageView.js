@@ -316,11 +316,14 @@ export function renderDamagePage(ctx) {
   let timelineBannerHtml = '';
   let buffCoverageCardHtml = '';
   if (isTlMode && tlEv) {
+    let activeStepTitle = '';
     const stepOpts = tlSteps
       .map((st) => {
         const acts = (st.actions || []).map((a) => `${CIRCLED[a.slotIdx] || ''}${a.char}:${a.executed}`).join(' ');
+        const lbl = `#${st.step} (T${st.totalCt}CT) · ${acts || '无行动'}`;
         const sel = st.step === tlEv.evalStep ? 'selected' : '';
-        return `<option value="${st.step}" ${sel}>#${st.step} (T${st.totalCt}CT) · ${esc(acts || '无行动')}</option>`;
+        if (sel) activeStepTitle = lbl;
+        return `<option value="${st.step}" ${sel}>${esc(lbl)}</option>`;
       })
       .join('');
     const evalStepObj = tlSteps.find((st) => st.step === tlEv.evalStep) || null;
@@ -342,7 +345,7 @@ export function renderDamagePage(ctx) {
           <div class="toolbar" style="gap:6px;flex-wrap:wrap">
             <strong>⏱️ 结算节点:</strong>
             <button class="btn btn-xs" id="btn-dmg-tl-prev" ${tlEv.evalStep <= 1 ? 'disabled' : ''}>◀ 上步</button>
-            <select class="sel-sm" id="sel-dmg-tl-step" style="max-width:300px">${stepOpts}</select>
+            <select class="sel-sm" id="sel-dmg-tl-step" style="max-width:360px" title="${esc(activeStepTitle)}">${stepOpts}</select>
             <button class="btn btn-xs" id="btn-dmg-tl-next" ${tlEv.evalStep >= tlEv.totalSteps ? 'disabled' : ''}>下步 ▶</button>
             <button class="btn btn-xs" id="btn-dmg-tl-last" ${dmg.timelineEvalStep === '' ? 'disabled' : ''}>末步 (#${tlEv.totalSteps})</button>
           </div>
@@ -607,20 +610,25 @@ export function renderDamagePage(ctx) {
               ? `<button class="btn btn-xs ${state.exLoop?.maxInitCounters ? 'btn-green-active' : ''}" id="btn-toggle-max-counters" title="实战排后半段轴专用：开启后默认将所有累加型技能、新春晴餅(10)、爆裂LV(10)、各觉醒计数及累计型Sister拉满">🔥 初始计数拉满: ${state.exLoop?.maxInitCounters ? '开' : '关'}</button>`
               : ''
           }
-          <span class="text-muted" title="${esc(
-            `主属性 ${res.partyMeta.effectiveMainAttrCount} 色` +
-              (res.partyMeta.subAttrAddedCount ? ` + 副属性新增 ${res.partyMeta.subAttrAddedCount}` : '') +
-              (res.partyMeta.attrCountFromAcc ? ` + 饰品 ${res.partyMeta.attrCountFromAcc} (${(res.partyMeta.accAttrCards || []).map((c) => c.char).join('、')})` : '') +
-              (res.partyMeta.attrCountFromSkills ? ` + 技能 ${res.partyMeta.attrCountFromSkills}` : '')
-          )}">Sister: <strong>${esc(team.sister1 || '无')}</strong> / <strong>${esc(team.sister2 || '无')}</strong> · 异属性: <strong>${res.partyMeta.totalAttrCount}/6</strong>${
-            res.partyMeta.attrCountFromAcc > 0
-              ? ` <span class="badge badge-gold" style="font-size:10.5px;padding:0 5px">饰品+${res.partyMeta.attrCountFromAcc}(${esc((res.partyMeta.accAttrCards || []).map((c) => c.char).join('/'))})</span>`
-              : ''
-          }${
-            res.healDrive && res.healDrive.atkBonus > 0
-              ? ` <span class="badge badge-green" style="font-size:10.5px;padding:0 5px">💚HD +${res.healDrive.atkBonus}% ATK(${res.healDrive.layers}层)</span>`
-              : ''
-          }</span>
+          ${(() => {
+            const validPartyCount = (res.partyMeta?.slots || []).filter((sl) => sl.validCard).length;
+            const shownMainAttrCount = validPartyCount === 0 ? 0 : res.partyMeta.effectiveMainAttrCount;
+            const shownTotalAttrCount = validPartyCount === 0 ? 0 : res.partyMeta.totalAttrCount;
+            return `<span class="text-muted" title="${esc(
+              `主属性 ${shownMainAttrCount} 色` +
+                (validPartyCount > 0 && res.partyMeta.subAttrAddedCount ? ` + 副属性新增 ${res.partyMeta.subAttrAddedCount}` : '') +
+                (validPartyCount > 0 && res.partyMeta.attrCountFromAcc ? ` + 饰品 ${res.partyMeta.attrCountFromAcc} (${(res.partyMeta.accAttrCards || []).map((c) => c.char).join('、')})` : '') +
+                (validPartyCount > 0 && res.partyMeta.attrCountFromSkills ? ` + 技能 ${res.partyMeta.attrCountFromSkills}` : '')
+            )}">Sister: <strong>${esc(team.sister1 || '无')}</strong> / <strong>${esc(team.sister2 || '无')}</strong> · 异属性: <strong>${shownTotalAttrCount}/6</strong>${
+              validPartyCount > 0 && res.partyMeta.attrCountFromAcc > 0
+                ? ` <span class="badge badge-gold" style="font-size:10.5px;padding:0 5px">饰品+${res.partyMeta.attrCountFromAcc}(${esc((res.partyMeta.accAttrCards || []).map((c) => c.char).join('/'))})</span>`
+                : ''
+            }${
+              res.healDrive && res.healDrive.atkBonus > 0
+                ? ` <span class="badge badge-green" style="font-size:10.5px;padding:0 5px">💚HD +${res.healDrive.atkBonus}% ATK(${res.healDrive.layers}层)</span>`
+                : ''
+            }</span>`;
+          })()}
         </div>
       </div>
       ${

@@ -804,6 +804,11 @@ export function bootApp(db) {
       render();
       return;
     }
+    if (btn.id === 'btn-reset-team-filter') {
+      state.teamFilter = { attr: '', race: '', prof: '', attackType: '', belonging: '', query: '' };
+      render();
+      return;
+    }
     if (btn.id === 'btn-clear-active-team') {
       const curIdx = state.activeTeamIndex;
       const curName = state.teams[curIdx]?.name || `阵容${curIdx + 1}`;
@@ -1935,7 +1940,7 @@ export function bootApp(db) {
       return;
     }
     if (el.dataset.teamFilter) {
-      if (!state.teamFilter) state.teamFilter = { attr: '', race: '', prof: '', attackType: '' };
+      if (!state.teamFilter) state.teamFilter = { attr: '', race: '', prof: '', attackType: '', belonging: '', query: '' };
       state.teamFilter[el.dataset.teamFilter] = el.value;
       render();
       return;
@@ -1949,13 +1954,19 @@ export function bootApp(db) {
         m.char = el.value;
         const faces = (dbIndex.cardsByName.get(m.char) || []).filter((c) => !c.isSister);
         const tf = state.teamFilter || {};
+        const tfq = String(tf.query || '').trim().toLowerCase();
         const pickedFace =
           faces.find(
             (c) =>
               (!tf.attr || c.attribute === tf.attr) &&
               (!tf.race || (c.race || '').includes(tf.race)) &&
               (!tf.prof || c.profession === tf.prof) &&
-              (!tf.attackType || c.attackType === tf.attackType)
+              (!tf.attackType || c.attackType === tf.attackType) &&
+              (!tf.belonging ||
+                (tf.belonging === '所属なし'
+                  ? !String(c.belonging || '').trim() || String(c.belonging).trim() === '所属なし'
+                  : String(c.belonging || '').split('/').map((s) => s.trim()).includes(tf.belonging))) &&
+              (!tfq || `${c.name || ''} ${c.nameZh || ''} ${c.title || ''} ${c.titleZh || ''}`.toLowerCase().includes(tfq))
           ) || faces[0] || null;
         m.face = pickedFace?.title || '';
         m.equipAtk = '';
@@ -2238,6 +2249,13 @@ export function bootApp(db) {
   let liveNumTimer = null;
   rootEl.addEventListener('input', (ev) => {
     const el = ev.target;
+    if (el.id === 'inp-team-query') {
+      if (!state.teamFilter) state.teamFilter = { attr: '', race: '', prof: '', attackType: '', belonging: '', query: '' };
+      state.teamFilter.query = el.value;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(render, 140);
+      return;
+    }
     if (el.id === 'inp-lib-query') {
       state.library.query = el.value;
       state.library.page = 1;

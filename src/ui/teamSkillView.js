@@ -2,6 +2,7 @@
 import {
   ATTACK_TYPES,
   ATTRIBUTES,
+  BELONGINGS,
   DEFAULT_ARMOR_STATS,
   DEFAULT_WEAPON_STATS,
   GROWTH_TIER_KEYS,
@@ -37,7 +38,17 @@ export function renderTeamPage(ctx) {
   const evalRef = ctx.baseDamageEval || ctx.damageEval;
   const teamIdx = state.activeTeamIndex;
   const team = state.teams[teamIdx] || state.teams[0];
-  const flt = state.teamFilter || { attr: '', race: '', prof: '', attackType: '' };
+  const flt = {
+    attr: '',
+    race: '',
+    prof: '',
+    attackType: '',
+    belonging: '',
+    query: '',
+    ...(state.teamFilter || {}),
+  };
+  const fltQuery = String(flt.query || '').trim().toLowerCase();
+  const hasActiveFilter = Boolean(flt.attr || flt.race || flt.prof || flt.attackType || flt.belonging || fltQuery);
   const autoBaseStats = Boolean(team.autoBaseStats);
   const filledSlotCount = (team.members || []).filter((mm) => Boolean(mm?.char && mm?.face)).length;
 
@@ -48,6 +59,18 @@ export function renderTeamPage(ctx) {
     if (flt.race && !c.race.includes(flt.race)) return false;
     if (flt.prof && c.profession !== flt.prof) return false;
     if (flt.attackType && c.attackType !== flt.attackType) return false;
+    if (flt.belonging) {
+      const bStr = String(c.belonging || '').trim();
+      if (flt.belonging === '所属なし') {
+        if (bStr && bStr !== '所属なし') return false;
+      } else if (!bStr.split('/').map((s) => s.trim()).includes(flt.belonging)) {
+        return false;
+      }
+    }
+    if (fltQuery) {
+      const hay = `${c.name || ''} ${c.nameZh || ''} ${c.title || ''} ${c.titleZh || ''}`.toLowerCase();
+      if (!hay.includes(fltQuery)) return false;
+    }
     return true;
   });
   const charNames = [...new Set(charCards.map((c) => c.name))];
@@ -500,6 +523,14 @@ export function renderTeamPage(ctx) {
               ${ATTACK_TYPES.map((t) => `<option value="${t}" ${flt.attackType === t ? 'selected' : ''}>${TEAM_ATK_TYPE_ICON[t] || ''}${t}</option>`).join('')}
             </select>
           </label>
+          <label>所属:
+            <select class="sel-sm" data-team-filter="belonging">
+              <option value="">全部</option>
+              ${[...BELONGINGS, '所属なし'].map((b) => `<option value="${b}" ${flt.belonging === b ? 'selected' : ''}>${b}</option>`).join('')}
+            </select>
+          </label>
+          <input type="text" id="inp-team-query" placeholder="搜角色/卡面..." value="${esc(flt.query || '')}" style="width:128px" title="按角色名、中文译名或卡面名筛选下方下拉候选">
+          ${hasActiveFilter ? `<button class="btn btn-xs" id="btn-reset-team-filter" title="清空所有阵容筛选条件">重置筛选</button>` : ''}
           <span class="badge badge-blue">符合 ${charNames.length} 角色 (${charCards.length} 卡)</span>
           ${partyAtkSummaryHtml}
           ${filledSlotCount >= 2 ? `<button class="btn btn-xs mobile-only-inline" id="btn-mobile-team-fold-all">${mobileExpandAllTeamSlots ? '▴ 仅展当前位' : '▾ 全部展开详情'}</button>` : ''}
