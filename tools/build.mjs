@@ -61,21 +61,22 @@ const bundleJs = `(function() {\n'use strict';\n${chunks.join('\n')}\n\ndocument
 // Quick syntax check via new Function
 new Function(bundleJs);
 
+const pkg = JSON.parse(fs.readFileSync(path.join(WEB_DIR, 'package.json'), 'utf8'));
 const css = fs.readFileSync(path.join(SRC, 'styles.css'), 'utf8');
 const dbJson = JSON.stringify(JSON.parse(fs.readFileSync(path.join(WEB_DIR, 'data/database.json'), 'utf8')));
 const tpl = fs.readFileSync(path.join(SRC, 'index.template.html'), 'utf8');
 
 const html = tpl
+  .replace(/@@VERSION@@/g, pkg.version)
   .replace('@@STYLE@@', css)
   .replace('@@DATABASE@@', safeScript(dbJson))
   .replace('@@BUNDLE@@', safeScript(bundleJs));
 
-if (html.includes('@@STYLE@@') || html.includes('@@DATABASE@@') || html.includes('@@BUNDLE@@')) {
+if (html.includes('@@VERSION@@') || html.includes('@@STYLE@@') || html.includes('@@DATABASE@@') || html.includes('@@BUNDLE@@')) {
   throw new Error('Unreplaced template placeholder found!');
 }
 
 const outDist = path.join(DIST, 'index.html');
-const pkg = JSON.parse(fs.readFileSync(path.join(WEB_DIR, 'package.json'), 'utf8'));
 const isMonorepoWorkspace = fs.existsSync(path.join(ROOT_DIR, '.クルスタ_简化版.ref'));
 const outRoot = path.join(ROOT_DIR, `クルスタ伤害计算器ver${pkg.version}.html`);
 const outAndroidAssets = path.join(ROOT_DIR, 'kurusta-android', 'app', 'src', 'main', 'assets');

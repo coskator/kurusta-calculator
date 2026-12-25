@@ -1,4 +1,4 @@
-// Kurusta Calculator v3.2.6 — Main Application Controller
+// Kurusta Calculator v3.2.7 — Main Application Controller
 import {
   APP_AUTHOR,
   APP_VERSION,
