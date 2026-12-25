@@ -110,24 +110,22 @@ test('Crit armor adds ten points only to critical hits in both calculation modes
   assert.deepEqual(values(), [100, 100]);
 });
 
-test('Gear moves with the card and Abyss options stay with the team across backup and restore', () => {
+test('Gear moves with the card and the Abyss refund setting stays with the team across backup and restore', () => {
   const s = fixture(neze, fiona);
   Object.assign(s.teams[0].members[1], { magicBroom: true, critArmor: true });
   s.exLoop.retryBomb = 'off';
-  s.exLoop.retryNMode = 'clear';
   moveTeamSlot(s, 1, 0);
   switchActiveTeam(s, 1, db);
   assert.equal(s.exLoop.retryBomb, 'all');
   switchActiveTeam(s, 0, db);
   const u = importBackupJson(exportBackupJson(s), createDefaultState()).state;
   assert.equal(u.exLoop.retryBomb, 'off');
-  assert.equal(u.exLoop.retryNMode, 'clear');
   assert.ok(u.teams[0].members[0].magicBroom && u.teams[0].members[0].critArmor);
   for (const render of [renderTeamPage, renderExLoopPage]) {
     const html = render({ dbIndex: db, state: u });
     assert.match(html, /data-abyss-refund/);
     assert.doesNotMatch(html, /data-abyss-refund checked/);
-    assert.match(html, /value="clear" selected/);
+    assert.doesNotMatch(html, /data-abyss-reset/);
   }
 });
 
@@ -205,22 +203,47 @@ test('Abyss refund cannot pay another actor in the same Unison or apply after an
   assert.equal(simulate(s).steps[0].nBombEX, 0);
 });
 
-test('Abyss reset modes apply only on exit and the EX cap counts overflow once', () => {
+test('Abyss exits at zero every time and only the next EX1 or EX2 adds a point', () => {
+  const s = fixture(neze, rio, fiona);
+  s.exLoop.members[0].startAwake = true;
+  s.exLoop.timeline.defaultActions[0] = 'EX2';
+  for (const skill of ['EX1', 'EX2']) {
+    s.exLoop.timeline.stepOverrides = { 2: { actions: { 0: skill } } };
+    const { steps } = simulate(s);
+    assert.deepEqual(steps.map(t => t.actions[0].executed), ['EX2+', skill, 'EX2', 'EX2', 'EX2+']);
+    assert.deepEqual(steps.map(t => t.uniqueStateAfter[0].gauge), [0, 1, 2, 3, 0]);
+    assert.deepEqual(steps.map(t => t.nBombEX), [30, 0, 0, 0, 30]);
+  }
+});
+
+test('Old Abyss retention settings are discarded on import for active and inactive teams', () => {
+  const s = fixture(neze);
+  s.exLoop.retryNMode = 'one';
+  s.exLoop.retryBomb = 'off';
+  switchActiveTeam(s, 1, db);
+  s.exLoop.retryNMode = 'zero';
+  const u = importBackupJson(exportBackupJson(s), createDefaultState()).state;
+  assert.doesNotMatch(exportBackupJson(u), /"retryNMode"/);
+  switchActiveTeam(u, 0, db);
+  assert.equal(u.exLoop.retryBomb, 'off');
+  u.exLoop.members[0].startAwake = true;
+  u.exLoop.timeline.defaultActions[0] = 'EX2';
+  const first = simulate(u).steps[0];
+  assert.equal(first.actions[0].executed, 'EX2+');
+  assert.equal(first.uniqueStateAfter[0].gauge, 0);
+  assert.equal(first.nBombEX, 0);
+});
+
+test('Abyss refunds count overflow at the EX cap once', () => {
   const s = fixture(neze, rio, fiona);
   s.exLoop.members[0].startAwake = true;
   s.exLoop.timeline.defaultActions[0] = 'EX2';
   const on = simulate(s);
   assert.equal(on.steps[0].exAfter, 400);
-  const gauges = r => r.steps.filter(t => t.actions[0].executed === 'EX2+').map(t => t.uniqueStateAfter[0].gauge);
-  assert.deepEqual(gauges(on), [1, 0]);
   s.exLoop.retryBomb = 'off';
   const off = simulate(s);
   assert.equal(on.steps[0].exOverflow - off.steps[0].exOverflow, 30);
   assert.equal(on.summary.totalOverflow, on.steps.reduce((sum, x) => sum + x.exOverflow, 0));
-  s.exLoop.retryNMode = 'one';
-  assert.deepEqual(gauges(simulate(s)), [1, 1]);
-  s.exLoop.retryNMode = 'clear';
-  assert.deepEqual(gauges(simulate(s)), [0, 0]);
 });
 
 test('A shield already reduced to zero before Unison does not count as a Unison break', () => {

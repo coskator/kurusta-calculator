@@ -5,11 +5,9 @@
 .gear-options {
   margin: 5px 0 7px; font-size: 12px;
 }
-.gear-choice, .gear-reset {
+.gear-choice {
   display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0;
   color: var(--text); font-size: 12px; font-weight: 600; line-height: 1.4;
-}
-.gear-choice {
   border: 1px solid var(--border); border-radius: 7px; padding: 5px 6px;
   background: var(--bg-input); cursor: pointer;
 }
@@ -17,7 +15,6 @@
 .gear-choice span { color: var(--text-muted); font-size: 10.5px; font-weight: 500; flex: 1 1 auto; text-align: right; }
 .gear-choice input { flex-shrink: 0; margin: 0; }
 .gear-note { color: var(--text-muted); font-size: 11px; line-height: 1.5; }
-.gear-reset select { font-size: 11px; flex: 1; min-width: 0; }
 .abyss-panel .abyss-options { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 6px 14px; }
 .abyss-panel .gear-note { margin-top: 3px; font-size: 12px; }
 :root {

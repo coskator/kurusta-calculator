@@ -472,6 +472,7 @@ function sanitizeTeamWorkspace(rawWs, rawSrcForCompat = null) {
   }
 
   // Normalize exLoop
+  delete ws.exLoop.retryNMode; // Retired Abyss gauge setting in older team backups
   if (rawSrcForCompat && isPlainObject(ws.exLoop.timeline)) {
     const rawVer = Number(rawSrcForCompat?.exLoop?.timeline?.stunBreakDefaultVersion || 0);
     if (rawVer < 2) {
@@ -678,7 +679,6 @@ export function createDefaultDamageSlot(index) {
 export function createDefaultLoopConfig() {
   return {
     retryBomb: 'all', // Abyss EX2+ post-step refund estimate, 'off' disables it
-    retryNMode: 'zero', // 'zero' keeps one on the first exit only, 'one' on all, 'clear' on none
     subTab: 'timeline', // 'timeline' (一体化排轴工作台) | 'steady' (稳态周期快检)
     timeStopReady: false, // 时停暖机已完成：固定所有单位行动 CT 为 5
     maxInitCounters: false, // 实战后半轴专用：将累加型技能/新春晴餅/爆裂LV/各觉醒计数/Sister累计初始值拉满
@@ -1007,6 +1007,7 @@ function sanitizeMergedState(def, merged, rawSrc = null) {
 
   // Normalize exLoop.members (5 objects) & migrate old default assumeStunBreak=true -> false once
   if (!isPlainObject(out.exLoop)) out.exLoop = def.exLoop;
+  delete out.exLoop.retryNMode;
   if (rawSrc && isPlainObject(out.exLoop.timeline)) {
     const rawVer = Number(rawSrc?.exLoop?.timeline?.stunBreakDefaultVersion || 0);
     if (rawVer < 2) {
