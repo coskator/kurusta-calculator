@@ -485,6 +485,9 @@ export const DEFAULT_ARMOR_STATS = Object.freeze({
   exUp: 30,
 });
 
+export const MAGIC_BROOM_STATS = Object.freeze({ atk: 864, exUp: 0, crit: 16 });
+export const CRIT_ARMOR_STATS = Object.freeze({ hp: 2764, exUp: 20, critDmg: 10 });
+
 export function formatAccessoryStatTags(acc) {
   if (!acc) return [];
   const tags = [];
@@ -511,11 +514,6 @@ export function resolveMemberEquipment(card, member = {}, loopMemberCfg = null, 
   const useStd = Boolean(team?.useStandardEquip) && Boolean(card);
   const acc = card?.accessory || null;
 
-  const weaponAtk = useStd ? DEFAULT_WEAPON_STATS.atk : 0;
-  const weaponExUp = useStd ? DEFAULT_WEAPON_STATS.exUp : 0;
-  const armorHp = useStd ? DEFAULT_ARMOR_STATS.hp : 0;
-  const armorExUp = useStd ? DEFAULT_ARMOR_STATS.exUp : 0;
-
   const accAtk = useStd ? Number(acc?.atk) || 0 : 0;
   const accHp = useStd ? Number(acc?.hp) || 0 : 0;
   const accExInit = useStd ? Number(acc?.exInit) || 0 : 0;
@@ -524,19 +522,37 @@ export function resolveMemberEquipment(card, member = {}, loopMemberCfg = null, 
   const accFirstCtDelta = useStd ? Number(acc?.firstCtDelta) || 0 : 0;
   const accCrit = useStd ? Number(acc?.crit) || 0 : 0;
 
+  // Older backups stored only equipment totals, sometimes without a crit damage field.
+  // Require a matching EX total as well as ATK or HP, including the accessory.
+  const hasVal = (v) => v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v));
+  const magic = card?.attackType === '魔法';
+  const legacyBroom = magic && useStd && Number(m.equipAtk) === MAGIC_BROOM_STATS.atk + accAtk;
+  const legacyArmor = useStd && Number(m.equipHp) === CRIT_ARMOR_STATS.hp + accHp &&
+    (!hasVal(m.equipCritDmg) || Number(m.equipCritDmg) === CRIT_ARMOR_STATS.critDmg);
+  const legacyMatch = hasVal(m.equipExUp) && Number(m.equipExUp) === accExUp +
+    (legacyBroom ? MAGIC_BROOM_STATS : DEFAULT_WEAPON_STATS).exUp +
+    (legacyArmor ? CRIT_ARMOR_STATS : DEFAULT_ARMOR_STATS).exUp;
+  const magicBroom = magic && (m.magicBroom ?? (legacyMatch && legacyBroom)) === true;
+  const critArmor = !!card && (m.critArmor ?? (legacyMatch && legacyArmor)) === true;
+  const weapon = magicBroom ? MAGIC_BROOM_STATS : useStd ? DEFAULT_WEAPON_STATS : null;
+  const armor = critArmor ? CRIT_ARMOR_STATS : useStd ? DEFAULT_ARMOR_STATS : null;
+  const weaponAtk = weapon?.atk || 0;
+  const weaponExUp = weapon?.exUp || 0;
+  const armorHp = armor?.hp || 0;
+  const armorExUp = armor?.exUp || 0;
   const auto = {
     atk: weaponAtk + accAtk,
     hp: armorHp + accHp,
+    critDmg: armor?.critDmg || 0,
     exInit: accExInit,
     exUp: weaponExUp + armorExUp + accExUp,
     ctDelta: accCtDelta,
     firstCtDelta: accFirstCtDelta,
   };
 
-  const hasVal = (v) => v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v));
-
   const atkOvr = hasVal(m.equipAtk);
   const hpOvr = hasVal(m.equipHp);
+  const critOvr = hasVal(m.equipCritDmg) && Number(m.equipCritDmg) !== auto.critDmg;
   const equipAtk = atkOvr ? Number(m.equipAtk) : auto.atk;
   const equipHp = hpOvr ? Number(m.equipHp) : auto.hp;
 
@@ -553,8 +569,12 @@ export function resolveMemberEquipment(card, member = {}, loopMemberCfg = null, 
 
   return {
     useStandardEquip: useStd,
-    weapon: { atk: weaponAtk, exUp: weaponExUp },
-    armor: { hp: armorHp, exUp: armorExUp },
+    magicBroom,
+    critArmor,
+    weapon: { atk: weaponAtk, exUp: weaponExUp, crit: weapon?.crit || 0 },
+    armor: { hp: armorHp, exUp: armorExUp, critDmg: auto.critDmg },
+    equipCritRate: accCrit + (weapon?.crit || 0),
+    equipCritDmg: critOvr ? Math.max(0, Number(m.equipCritDmg)) : auto.critDmg,
     accessory: acc,
     accStats: { atk: accAtk, hp: accHp, exInit: accExInit, exUp: accExUp, ctDelta: accCtDelta, firstCtDelta: accFirstCtDelta, crit: accCrit },
     auto,
@@ -571,9 +591,27 @@ export function resolveMemberEquipment(card, member = {}, loopMemberCfg = null, 
       exInit: exInitR.ovr,
       exUp: exUpR.ovr,
       ctDelta: ctDeltaR.ovr,
-      any: atkOvr || hpOvr || exInitR.ovr || exUpR.ovr || ctDeltaR.ovr,
+      critDmg: critOvr,
+      any: atkOvr || hpOvr || critOvr || exInitR.ovr || exUpR.ovr || ctDeltaR.ovr,
     },
   };
+}
+
+// Apply only the difference between items. Preserve the accessory and manual stat adjustments.
+export function setGearPreset(card, m, cfg, team, field, checked) {
+  if (!card || !m || !['magicBroom', 'critArmor'].includes(field)) return false;
+  if (field === 'magicBroom' && card.attackType !== '魔法') return false;
+  const old = resolveMemberEquipment(card, m, cfg, team);
+  if (old[field] === !!checked) return false;
+  Object.assign(m, { magicBroom: old.magicBroom, critArmor: old.critArmor, [field]: !!checked });
+  const next = resolveMemberEquipment(card, m, cfg, team);
+  for (const [key, stat] of [['equipAtk', 'atk'], ['equipHp', 'hp'], ['equipExUp', 'exUp'], ['equipCritDmg', 'critDmg']]) {
+    if (old.auto[stat] === next.auto[stat]) continue;
+    const offset = old[key] - old.auto[stat];
+    m[key] = offset === 0 ? '' : Math.max(0, next.auto[stat] + offset);
+  }
+  if (cfg) cfg.equipExUp = m.equipExUp;
+  return true;
 }
 
 /**

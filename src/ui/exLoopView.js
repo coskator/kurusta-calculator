@@ -1,7 +1,8 @@
 // EX-Loop View: Unified Compact Interactive EX-Loop & Timeline Workbench
 // Single-screen workflow: compact 5-slot + Sister control strip -> live summary & EX curve -> step-by-step interactive axis
-import { analyzeSteadyLoop, buildLoopMembers, getSisterCounterSpec, simulateTimeline } from '../engine/exLoopEngine.js';
+import { analyzeSteadyLoop, buildLoopMembers, getSisterCounterSpec, isAbyssMember, simulateTimeline } from '../engine/exLoopEngine.js';
 import { ATTRIBUTES, EX_GAUGE_MAX, GROWTH_TIER_KEYS, RACES, formatSisterBaseAtkBadge } from '../engine/constants.js';
+import { renderAbyssSettings } from './gearView.js';
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
@@ -954,6 +955,12 @@ export function renderExLoopPage(ctx) {
         if (st.extraStates?.overRush) statusTags.push(`<span class="badge badge-green" style="font-size:10px;padding:0 4px" title="リィベル オーバーラッシュ生效中（余${st.extraStates.overRush.remainingCt}CT）">超R</span>`);
         if (st.extraStates?.starResonanceLeft > 0) statusTags.push(`<span class="badge badge-cyan" style="font-size:10px;padding:0 4px" title="梨緒【水着】 星力共鳴[雷]生效中（本轮余${st.extraStates.starResonanceLeft}发返耗7%EX，本战已触发${st.extraStates.starResonanceProcs}/${st.extraStates.starResonanceMaxProcs || 2}回；退出清麗状態时失效）">⚡共鳴×${st.extraStates.starResonanceLeft}</span>`);
         (st.uniqueStateAfter || []).forEach((ua, idx) => {
+          const unit = members[idx];
+          const seisha = unit?.char === '聖沙' && unit.face === 'サマーエクラエル';
+          if (ua && (seisha || isAbyssMember(unit))) {
+            const pre = timeline.steps[st.step - 2]?.uniqueStateAfter?.[idx]?.gauge;
+            statusTags.push(`<span class="badge ${ua.active ? 'badge-green' : 'badge-blue'}" style="font-size:10.5px;padding:0 4px" title="步末觉醒槽 ${ua.gauge}/${ua.max}">${seisha ? '圣' : '麦'} ${pre == null ? '' : pre + '→'}${ua.gauge}</span>`);
+          }
           if (ua?.vanished) {
             statusTags.push(`<span class="badge badge-red" style="font-size:10px;padding:0 4px" title="${esc(members[idx]?.char || '')}「${esc(ua.name)}」已达上限(${ua.exits}/${ua.maxExits}次)，固有槽已消滅">${esc((members[idx]?.char || '').slice(0, 2))}槽滅</span>`);
           }
@@ -1021,6 +1028,7 @@ export function renderExLoopPage(ctx) {
           ${charColsHtml}
           <td class="mono text-right ex-cell-ex" data-ex-trace-step="${st.step}" style="white-space:nowrap">
             <strong class="${exCls}">${st.exAfter}</strong>${crystalExHtml}${st.exOverflow > 0 ? `<span class="text-gold" style="font-size:10px">▲</span>` : ''}
+            ${st.nBombEX ? `<div class="ex-cell-sub text-green" title="麦因回费前 ${st.nBombBefore} EX，最多回复 ${st.nBombEX} EX">麦 +${st.exAfter - st.nBombBefore}</div>` : ''}
             ${showDetails ? `<div class="ex-cell-sub">-${st.exSpent}/+${st.exActionGain + st.exSkillGain + st.exUnisonGain}</div>` : ''}
           </td>
           <td style="white-space:nowrap">
@@ -1406,6 +1414,10 @@ export function renderExLoopPage(ctx) {
       </div>
     </div>
 
+    ${subTab === 'timeline' && team.members.some(isAbyssMember) ? `<div class="card ex-compact-card abyss-panel">
+      ${renderAbyssSettings(loopCfg, state.raid.enemies)}
+      ${loopCfg.retryBomb !== 'off' ? `<div class="gear-note">回费记录　${timeline.steps.filter(s => s.nBombEX).map(s => `#${s.step}　${s.nBombBefore} → ${s.exAfter}`).join('　 /　 ') || '未开出麦因 EX2+'}</div>` : ''}
+    </div>` : ''}
     <div class="card ex-compact-card">
       <div class="card-header" style="margin-bottom:${collapseParty ? '0' : '8px'}">
         <div class="toolbar" style="gap:6px;font-size:12px">

@@ -394,6 +394,7 @@ export function evaluateRaid(dbIndex, damageEval, raidState) {
     }
     const unisonCut = actionCount >= 2 ? 50 * leaderMult : 0;
     const totalCut = perChar.reduce((a, b) => a + b, 0) + unisonCut;
+    const beforeUnison = (isShield1 ? rem1 : rem2) - (totalCut - unisonCut);
 
     let remaining = 0;
     let brokeHere = false;
@@ -434,6 +435,8 @@ export function evaluateRaid(dbIndex, damageEval, raidState) {
       brokeHere,
       afterBreak,
       perChar,
+      beforeUnison,
+      unisonBreak: brokeHere && beforeUnison > 0 && beforeUnison <= unisonCut,
       unisonCut,
       actionCount,
     });

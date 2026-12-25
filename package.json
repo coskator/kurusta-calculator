@@ -6,7 +6,7 @@
   "description": "クルスタ伤害计算器 — 原生 Web / 单文件离线伤害、EX 循环排轴与总力战计算器",
   "scripts": {
     "build": "node tools/build.mjs",
-    "test": "node --test tests/engine.test.mjs"
+    "test": "node --test tests/engine.test.mjs tests/gear-timeline.test.mjs"
   },
   "engines": {
     "node": ">=20.0.0"

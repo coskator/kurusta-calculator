@@ -624,6 +624,9 @@ export function createEmptyTeam(name) {
       hp: 0,
       equipAtk: '',
       equipHp: '',
+      magicBroom: null,
+      critArmor: null,
+      equipCritDmg: '',
       equipExInit: '',
       equipExUp: '',
       equipCtDelta: '',
@@ -674,6 +677,8 @@ export function createDefaultDamageSlot(index) {
 
 export function createDefaultLoopConfig() {
   return {
+    retryBomb: 'all', // Abyss EX2+ post-step refund estimate, 'off' disables it
+    retryNMode: 'zero', // 'zero' keeps one on the first exit only, 'one' on all, 'clear' on none
     subTab: 'timeline', // 'timeline' (一体化排轴工作台) | 'steady' (稳态周期快检)
     timeStopReady: false, // 时停暖机已完成：固定所有单位行动 CT 为 5
     maxInitCounters: false, // 实战后半轴专用：将累加型技能/新春晴餅/爆裂LV/各觉醒计数/Sister累计初始值拉满
