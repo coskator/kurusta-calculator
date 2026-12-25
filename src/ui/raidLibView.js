@@ -145,7 +145,9 @@ export function renderRaidPage(ctx) {
         ? ` <span class="text-muted" style="font-size:10.5px">(${r.shieldStep}/${r.phase === 1 ? shield1Len : shield2Len})</span>`
         : '';
       const remBadge = r.brokeHere
-        ? '<span class="badge badge-green" style="font-size:10px;padding:0 4px;margin-left:4px">破盾</span>'
+        ? (r.unisonBreak
+          ? `<div class="text-green" style="font-size:11px">合击破盾 · 合击前余 ${r.beforeUnison}</div>`
+          : '<div style="font-size:11px;color:var(--red)">普攻或技能破盾</div>')
         : r.afterBreak
         ? '<span class="text-muted" style="font-size:10.5px;margin-left:4px">已破</span>'
         : '';
@@ -253,7 +255,7 @@ export function renderRaidPage(ctx) {
         <div class="kpi-val">${fmtNum(res.shield1Cut)} / ${fmtNum(res.shield1Max)}</div>
         <div class="prog-track" style="margin:6px 0"><div class="prog-fill" style="width:${pct1}%"></div></div>
         <div class="kpi-sub" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-          <span>剩余 ${fmtNum(res.shield1Rem)} · ${res.firstBreak1 != null ? `✅ 第 ${res.break1UsedCt}CT 破盾（剩余 ${res.firstBreak1}CT）` : `尚未破盾（已排 ${shield1Len}CT）`}</span>
+          <span>剩余 ${fmtNum(res.shield1Rem)} · ${res.firstBreak1 != null ? `第 ${res.break1UsedCt} CT ${res.rows[res.break1UsedCt].unisonBreak ? '合击破盾' : '普攻或技能破盾'}（剩余 ${res.firstBreak1} CT）` : `尚未破盾（已排 ${shield1Len}CT）`}</span>
           ${
             res.break1UsedCt != null && res.break1UsedCt < shield1Len
               ? `<button class="btn btn-xs btn-gold" data-raid-fit-shield="1" data-len="${res.break1UsedCt}" title="将一盾轴长缩短为当前实际破盾所需的 ${res.break1UsedCt}CT">✂️ 设一盾为 ${res.break1UsedCt}CT</button>`
@@ -268,7 +270,7 @@ export function renderRaidPage(ctx) {
               <div class="kpi-val">${fmtNum(res.shield2Cut)} / ${fmtNum(res.shield2Max)}</div>
               <div class="prog-track" style="margin:6px 0"><div class="prog-fill" style="width:${pct2}%"></div></div>
               <div class="kpi-sub" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-                <span>剩余 ${fmtNum(res.shield2Rem)} · ${res.firstBreak2 != null ? `✅ 第 ${res.break2UsedCt}CT 破盾（二盾剩余 ${res.firstBreak2}CT）` : `尚未破盾（已排 ${shield2Len}CT）`}</span>
+                <span>剩余 ${fmtNum(res.shield2Rem)} · ${res.firstBreak2 != null ? `第 ${res.break2UsedCt} CT ${res.rows[11 + res.break2UsedCt].unisonBreak ? '合击破盾' : '普攻或技能破盾'}（二盾剩余 ${res.firstBreak2} CT）` : `尚未破盾（已排 ${shield2Len}CT）`}</span>
                 ${
                   res.break2UsedCt != null && res.break2UsedCt < shield2Len
                     ? `<button class="btn btn-xs btn-gold" data-raid-fit-shield="2" data-len="${res.break2UsedCt}" title="将二盾轴长缩短为当前实际破盾所需的 ${res.break2UsedCt}CT">✂️ 设二盾为 ${res.break2UsedCt}CT</button>`

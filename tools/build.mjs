@@ -18,6 +18,7 @@ const MODULE_ORDER = [
   'engine/exLoopEngine.js',
   'state.js',
   'changelog.js',
+  'ui/gearView.js',
   'ui/exLoopView.js',
   'ui/damageView.js',
   'ui/teamSkillView.js',

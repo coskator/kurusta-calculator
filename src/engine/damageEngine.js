@@ -318,6 +318,9 @@ function resolveEffectDebuffRange(sk, eff, condStr = '') {
   const baseRange = sk?.range || '单体';
   const cond = String(condStr || eff?.condition || '');
   if (cond.includes('@ALL')) return '全体';
+  // The generated state entries omit the target clause from 聖沙's awakening text.
+  // All three 制圧 levels cover every enemy. The attacker filter still applies.
+  if (eff?.type === '标记' && sk?.cardKey === '聖沙|サマーエクラエル' && /^制圧LV[123]$/.test(sk.skill)) return '全体';
   const txt = String(sk?.fullText || sk?.effectText || '');
   if (!txt) return baseRange;
   const clauses = txt.split(/[\/／\n]/).map((s) => s.trim()).filter(Boolean);
@@ -2613,7 +2616,9 @@ export function evaluateDamage(dbIndex, state) {
     const accUnison = accType === '合击' ? Math.min(accVal, 300) : 0;
 
     const critBuff = sumEffect('暴伤', i);
-    const critPct = ds.crit === '是' ? 150 + critBuff + accCrit : 100;
+    // Equipment crit damage is additive and independent of the over-enchant slot.
+    const gearCrit = s.equipInfo?.equipCritDmg || 0;
+    const critPct = ds.crit === '是' ? 150 + critBuff + accCrit + gearCrit : 100;
 
     const elemBuff = sumEffect('属性伤害', i);
     const hasManualWeaknessGrant =
@@ -3480,13 +3485,13 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
 
       const fohOkNow = Boolean(healDriveAtCast) || Boolean(castPartyMeta.healDriveActive) || liveHpAtCast >= 300;
       const ohOkNow = fohOkNow || liveHpAtCast > 100;
-      const useKokoaTargets =
-        sk.name === 'シスター' &&
-        sk.title === 'ここあ' &&
-        sk.skill === 'アクティブ' &&
-        eff.slot === 1 &&
-        Array.isArray(targetSlotIndices);
-      const appliesTo = useKokoaTargets
+      // EX1 grants the critical damage bonus to the same backmost group as
+      // the CT reduction, including all tied allies in a full unison.
+      const useCastTargets =
+        Array.isArray(targetSlotIndices) && eff.slot === 1 &&
+        ((sk.name === 'シスター' && sk.title === 'ここあ' && sk.skill === 'アクティブ') ||
+          (sk.key === 'ネーゼマイン《悪戯》|アビストリガー|EX1' && effType === '暴伤'));
+      const appliesTo = useCastTargets
         ? castPartyMeta.slots.map((s) => Boolean(s.validCard && targetSlotIndices.includes(s.index)))
         : castPartyMeta.slots.map((s) =>
             s.validCard
@@ -3499,7 +3504,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
                 })
               : false
           );
-      const resolvedCondLabel = useKokoaTargets
+      const resolvedCondLabel = useCastTargets
         ? targetSlotIndices
             .filter((ti) => castPartyMeta.slots[ti]?.validCard)
             .map((ti) => castPartyMeta.slots[ti].char)
@@ -3763,6 +3768,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
         casterSlotIndices: [a.slotIdx],
         castSeqNum: seq,
         castPartyMeta: liveCastMeta,
+        targetSlotIndices: a.backmostCritTargets,
         healDriveAtCast: Boolean(a.healDriveActiveAtCast),
         castExBefore: a.exBeforeAction != null ? a.exBeforeAction : st.exBefore,
         castSelfEx1Uses: castEx1BySlot[a.slotIdx],
@@ -4255,7 +4261,8 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
     const calcMultsAt = (moment, rushVal) => {
       const rushPct = calcRushPercent(rushVal);
       const critBuff = sumEffectAt('暴伤', i, moment);
-      const critPct = ds.crit === '是' ? 150 + critBuff + accCrit : 100;
+      const gearCrit = s.equipInfo?.equipCritDmg || 0;
+      const critPct = ds.crit === '是' ? 150 + critBuff + accCrit + gearCrit : 100;
       const elemBuff = sumEffectAt('属性伤害', i, moment);
       const hasWeaknessGrantNow = weaknessGrants.some((wg) => {
         if (evalCt - wg.castCt >= 1) return false;

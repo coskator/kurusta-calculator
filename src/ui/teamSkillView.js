@@ -16,7 +16,8 @@ import {
   resolveMemberEnchants,
   resolveMemberEquipment,
 } from '../engine/constants.js';
-import { parseSisterLoopSpec } from '../engine/exLoopEngine.js';
+import { isAbyssMember, parseSisterLoopSpec } from '../engine/exLoopEngine.js';
+import { renderAbyssSettings } from './gearView.js';
 
 const TEAM_ATK_TYPE_ICON = { 斬撃: '⚔️', 打撃: '🥊', 魔法: '✨' };
 const TEAM_PROF_SHORT = { アタック: 'ATK', ディフェンス: 'DEF', ヒール: 'HEAL', スピード: 'SPD', サポート: 'SUP' };
@@ -273,6 +274,10 @@ export function renderTeamPage(ctx) {
                 <div class="field-row">
                   <label title="默认=防具${eqInfo.armor.hp}+Lv60专饰${eqInfo.accStats.hp}（共 ${eqInfo.auto.hp}）；直接改数字可自定义覆盖">装备固定 HP</label>
                   <input type="number" class="num-sm" data-team-slot="${i}" data-field="equipHp" value="${eqHp}">
+                </div>
+                <div class="field-row">
+                  <label title="加在暴击伤害倍率上。普通防具填 0，暴伤防具填 10。">装备暴伤 (%)</label>
+                  <input type="number" min="0" class="num-sm" data-team-slot="${i}" data-field="equipCritDmg" value="${eqInfo.equipCritDmg}">
                 </div>`
           }
         </div>
@@ -287,12 +292,25 @@ export function renderTeamPage(ctx) {
                   : ''
               }
               ${
-                eqInfo.overridden.any
+                eqInfo.overridden.any || eqInfo.critArmor || eqInfo.magicBroom
                   ? `<button class="btn btn-xs" style="padding:0 4px;font-size:10px" data-reset-equip="${i}" title="恢复为默认武器(648ATK/+30上昇)+防具(2073HP/+30上昇)+Lv60角色专饰">↺</button>`
                   : ''
               }
             </div>
           </div>
+          ${card ? `<div class="gear-options">
+            ${card.attackType === '魔法' ? `<label class="gear-choice" title="代替默认武器。暴击率只作面板参考，暴击与否按伤害页的选择计算。">
+              <input type="checkbox" data-gear-slot="${i}" data-gear="magicBroom" ${eqInfo.magicBroom ? 'checked' : ''}>扫帚
+              <span>攻 864 · 上昇 0 · 暴率 +16%</span>
+            </label>` : ''}
+            <label class="gear-choice" title="代替默认防具。暴伤与技能加成相加，专饰与附魔保持不变。">
+              <input type="checkbox" data-gear-slot="${i}" data-gear="critArmor" ${eqInfo.critArmor ? 'checked' : ''}>暴伤衣
+              <span>HP 2764 · 上昇 20 · 暴伤 +10%</span>
+            </label>
+            <div class="gear-note" title="含专饰，不含角色自身、附魔和战斗加成。暴击与否由伤害页控制。">装备暴率 +${eqInfo.equipCritRate}% · 暴伤 +${eqInfo.equipCritDmg}%</div>
+            ${isDirectCustom ? '<div class="gear-note">手填最终面板时，ATK 和 HP 需自行调整。</div>' : ''}
+            ${isAbyssMember(m) ? renderAbyssSettings(state.exLoop, state.raid.enemies) : ''}
+          </div>` : ''}
           ${
             acc
               ? `<div style="font-size:10.5px;color:var(--gold);margin-bottom:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="【${esc(acc.name)}】(Wiki Lv60觉醒满级)&#10;${esc(accTags.join(' / ') || '无基础属性加成')}&#10;${esc(acc.ability || '')}">💍 ${esc(acc.name)}${accTags.length ? ` · <span class="mono">${esc(accTags.join(' '))}</span>` : ''}</div>`

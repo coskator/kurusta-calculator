@@ -9,6 +9,7 @@ import {
   resolveCardTierStats,
   resolveMemberEnchants,
   resolveMemberEquipment,
+  setGearPreset,
 } from './engine/constants.js';
 import { buildDbIndex, evaluateDamage, evaluateTimelineDamage } from './engine/damageEngine.js';
 import { buildSteadySyncPlan, buildSyncedSkillRecords, simulateTimeline } from './engine/exLoopEngine.js';
@@ -852,6 +853,9 @@ export function bootApp(db) {
       if (m) {
         m.equipAtk = '';
         m.equipHp = '';
+        m.equipCritDmg = '';
+        m.magicBroom = null;
+        m.critArmor = null;
         m.equipExInit = '';
         m.equipExUp = '';
         m.equipCtDelta = '';
@@ -1397,6 +1401,24 @@ export function bootApp(db) {
   // Unified Change Handler
   rootEl.addEventListener('change', (ev) => {
     const el = ev.target;
+    if (el.dataset.gearSlot != null) {
+      const slot = Number(el.dataset.gearSlot);
+      const team = state.teams[state.activeTeamIndex];
+      const m = team.members[slot];
+      const card = dbIndex.cardByKey.get(`${m.char}|${m.face}`);
+      if (setGearPreset(card, m, state.exLoop.members[slot], team, el.dataset.gear, el.checked)) render();
+      return;
+    }
+    if (el.dataset.abyssRefund != null) {
+      state.exLoop.retryBomb = el.checked ? 'all' : 'off';
+      render();
+      return;
+    }
+    if (el.dataset.abyssReset != null) {
+      state.exLoop.retryNMode = el.value;
+      render();
+      return;
+    }
 
     // Backup file import (transactional: validate & trial-evaluate BEFORE mutating state or localStorage!)
     if (el.id === 'inp-import-backup' && el.files && el.files[0]) {
@@ -1949,6 +1971,9 @@ export function bootApp(db) {
         m.face = pickedFace?.title || '';
         m.equipAtk = '';
         m.equipHp = '';
+        m.equipCritDmg = '';
+        m.magicBroom = null;
+        m.critArmor = null;
         m.equipExInit = '';
         m.equipExUp = '';
         m.equipCtDelta = '';
@@ -1984,6 +2009,9 @@ export function bootApp(db) {
         m.face = el.value;
         m.equipAtk = '';
         m.equipHp = '';
+        m.equipCritDmg = '';
+        m.magicBroom = null;
+        m.critArmor = null;
         m.equipExInit = '';
         m.equipExUp = '';
         m.equipCtDelta = '';
@@ -2016,11 +2044,11 @@ export function bootApp(db) {
           state.exLoop.members[i].tier = el.value;
           state.exLoop.members[i].limitBreakReducePct = '';
         }
-      } else if (f === 'equipAtk' || f === 'equipHp') {
+      } else if (f === 'equipAtk' || f === 'equipHp' || f === 'equipCritDmg') {
         const team = state.teams[state.activeTeamIndex];
         const card = m?.char && m?.face ? dbIndex.cardByKey.get(`${m.char}|${m.face}`) : null;
         const eqAuto = resolveMemberEquipment(card, { ...m, [f]: '' }, {}, team).auto;
-        const autoKey = f === 'equipAtk' ? 'atk' : 'hp';
+        const autoKey = f === 'equipAtk' ? 'atk' : f === 'equipHp' ? 'hp' : 'critDmg';
         const parsed = parseNumOrEmpty(el.value);
         m[f] = parsed !== '' && parsed === eqAuto[autoKey] ? '' : parsed;
       } else {

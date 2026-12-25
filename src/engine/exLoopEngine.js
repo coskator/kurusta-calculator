@@ -34,6 +34,15 @@ import {
 // 1. Core Formula Primitives (Wiki-verified)
 // ============================================================
 
+export function isAbyssMember(m) {
+  return m?.char === 'ネーゼマイン《悪戯》' && m.face === 'アビストリガー';
+}
+
+// The estimate assumes one full 30 EX drain per target, with 20% returned to the party.
+export function estimateAbyssRefund(enemies) {
+  return Math.min(5, Math.max(1, Math.floor(Number(enemies) || 5))) * 6;
+}
+
 export function calcEffectiveExUp(baseExUp, equipExUp = 0, skillBuffExUp = 0) {
   const base = Number(baseExUp) || 0;
   const equip = Number(equipExUp) || 0;
@@ -4893,7 +4902,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
     remainingCt: 0,
     pos: 0,
     swept: false,
-    ownerIdx: members.findIndex((m) => m?.valid && m.char === 'ネーゼマイン《悪戯》' && m.face === 'アビストリガー'),
+    ownerIdx: members.findIndex((m) => m?.valid && isAbyssMember(m)),
   };
   const festiveBell = {
     lv: 0,
@@ -6487,6 +6496,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
       let skillWasSuperCharged = wasSuperChargedNow;
       let prioritySelfChargeGranted = false;
       const chargeGrantedTo = [];
+      let backmostCritTargets = null;
       const wasStealthNow = stealth[i];
       let skillReturnPos = null;
       let hasOnEnemyStun = false;
@@ -6867,6 +6877,10 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
                   if (timing !== phase || (cg.gate && !evalLoopClauseGate(cg.gate, gateCtx))) continue;
                   const tgts = resolveLoopTargets(cg.target, i, members, positions, active, ctx);
                   for (const ti of tgts) {
+                    // The rear tie is resolved before the pull, but an earlier actor in this
+                    // same Unison cannot carry 聖沙's charge into the next action.
+                    if (cg.target?.scope === 'backmost' && m.char === '聖沙' && m.face === 'サマーエクラエル'
+                      && actionLogs.some((prev) => prev.slotIdx === ti)) continue;
                     grantChargeState(ti, cg.uses || (cg.isSuperCharge ? 2 : 1), Boolean(cg.isSuperCharge));
                     gainedCharge = true;
                     markSisterTrigger('charge_gained');
@@ -7132,6 +7146,9 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
                 if (cm.gate && !evalLoopClauseGate(cm.gate, loopGateCtx)) continue;
                 const basePct = cm.perDistinctMainAttr ? cm.perDistinctMainAttr * distinctMainAttrs : cm.pct;
                 const tgts = resolveLoopTargets(cm.target, i, members, positions, active, targetCtx);
+                if (sk.key === 'ネーゼマイン《悪戯》|アビストリガー|EX1' && cm.target?.scope === 'backmost') {
+                  backmostCritTargets = [...tgts];
+                }
                 const distinctProfsNow = new Set(validIndices.map((vi) => members[vi].profession).filter(Boolean)).size;
                 const skUseCnt = getLiveSkillUseCount(i, sk, executed);
                 const hitEnemiesEst = calcSkillRangeTargetCount(sk.range, raidEnemies);
@@ -7582,7 +7599,10 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
         }
         if (shouldExit) {
           us.active = false;
-          us.gauge = 0;
+          // Only an actual EX2+ exits Abyss. The cast that fills the gauge stays EX2.
+          const abyssExit = i === abyssBomb.ownerIdx && executed.startsWith('EX2+');
+          const keepOne = loopConfig.retryNMode === 'one' || (us.exits === 0 && loopConfig.retryNMode !== 'clear');
+          us.gauge = abyssExit && keepOne ? 1 : 0;
           us.ctAccum = 0;
           us.exits += 1;
           exitedAwakeOrderPos[i] = orderPos;
@@ -7667,6 +7687,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
         attackedWithCharge: wasChargedNow,
         attackedWithSuperCharge: wasSuperChargedNow,
         chargeGrantedTo,
+        ...(backmostCritTargets ? { backmostCritTargets } : {}),
         healDriveActiveAtCast,
         isHealEx: didCastHealEx,
         partyHpPctBeforeCast,
@@ -7922,11 +7943,6 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
         detail: uniDetailParts.join(' '),
       });
     }
-    totalOverflow += stepOverflow;
-    if (stepOverflow > 0) {
-      warnings.push(`EX 溢出浪费 +${stepOverflow}（上限 400）`);
-    }
-
     // 5B. Post-unison check: if Unison EX bonus pushed EX 299 -> 300+, fire any full-gauge ex_cross_300_up Sister (ルネア / 梨緒【水着】 / ナターシャ【HW】)
     for (let si = 0; si < 2; si++) {
       const sSpec = sisterProfile.slots[si];
@@ -7991,6 +8007,23 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
     // (Normal +15.5, EX +15.5, and Unison +4.5 were all charged live at their exact chronological moments above,
     // allowing Sisters that fired earlier in this CT to immediately continue recharging in the same CT!)
 
+    // Assume one full drain per enemy. This is a post-step estimate, after
+    // Unison and Sister effects, so it cannot fund a skill in the current step.
+    const nBombBefore = exGauge;
+    const bombCast = abyssBomb.ownerIdx >= 0 && loopConfig.retryBomb !== 'off' &&
+      actionLogs.some((a) => a.slotIdx === abyssBomb.ownerIdx && a.executed.startsWith('EX2+'));
+    const nBombEX = bombCast ? estimateAbyssRefund(raidEnemies) : 0;
+    if (nBombEX) {
+      stepSkillGain += nBombEX;
+      addExCapped(nBombEX, {
+        kind: 'skill', slotIdx: abyssBomb.ownerIdx, label: '恶戏麦因 · 回合后回费',
+        short: `麦因 +${nBombEX}`,
+        detail: `EX2+ 后按 ${raidEnemies} 名敌人各回 6 EX 估算，下一步可用。`,
+      });
+    }
+    totalOverflow += stepOverflow;
+    if (stepOverflow > 0) warnings.push(`EX 溢出浪费 +${stepOverflow}（上限 400）`);
+
     // Track 1CT streak
     if (step > 1 && dt === 1) {
       currentOneCtStreak++;
@@ -8028,6 +8061,8 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
     const stepHasShortfall = actionLogs.some((a) => Boolean(a.failReason));
 
     const stepRecord = {
+      nBombBefore,
+      nBombEX,
       step,
       dt,
       totalCt,
@@ -8726,7 +8761,8 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
             sumRef = x.aliveCasts.reduce((a, c) => a + Math.max(0, c.burstLv || 0), 0);
           }
           if (sumRef != null) {
-            const avgRef = Math.round((sumRef / x.aliveCasts.length) * 10000) / 10000;
+            // Keep the full average until the damage engine multiplies it by the stack count.
+            const avgRef = sumRef / x.aliveCasts.length;
             overrides[x.slot] = { ...(overrides[x.slot] || {}), ref: avgRef };
           }
         } else if (sk.title === '円環の守護天使' && String(sk.skill || '').startsWith('EX2') && x.slot === 1) {
