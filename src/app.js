@@ -1414,11 +1414,6 @@ export function bootApp(db) {
       render();
       return;
     }
-    if (el.dataset.abyssReset != null) {
-      state.exLoop.retryNMode = el.value;
-      render();
-      return;
-    }
 
     // Backup file import (transactional: validate & trial-evaluate BEFORE mutating state or localStorage!)
     if (el.id === 'inp-import-backup' && el.files && el.files[0]) {

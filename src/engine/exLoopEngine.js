@@ -7599,10 +7599,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
         }
         if (shouldExit) {
           us.active = false;
-          // Only an actual EX2+ exits Abyss. The cast that fills the gauge stays EX2.
-          const abyssExit = i === abyssBomb.ownerIdx && executed.startsWith('EX2+');
-          const keepOne = loopConfig.retryNMode === 'one' || (us.exits === 0 && loopConfig.retryNMode !== 'clear');
-          us.gauge = abyssExit && keepOne ? 1 : 0;
+          us.gauge = 0;
           us.ctAccum = 0;
           us.exits += 1;
           exitedAwakeOrderPos[i] = orderPos;
