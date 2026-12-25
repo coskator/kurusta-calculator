@@ -1,6 +1,6 @@
 {
   "name": "kurusta-calculator",
-  "version": "3.2.3",
+  "version": "3.2.4",
   "private": true,
   "type": "module",
   "description": "クルスタ伤害计算器 — 原生 Web / 单文件离线伤害、EX 循环排轴与总力战计算器",
