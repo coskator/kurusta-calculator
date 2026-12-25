@@ -431,14 +431,14 @@ export function resolveLoopTargets(targetSpec, casterIdx, members, positions, ac
       return byFilter(validIndices.filter((i) => positions[i] != null && positions[i] >= minCt));
     }
     case 'rightmost_n': {
-      const cand = byFilter(validIndices);
-      cand.sort((a, b) => (members[b].position ?? b + 1) - (members[a].position ?? a + 1));
-      return cand.slice(0, Math.max(1, lanes));
+      // Pick the rightmost `lanes` allies FIRST, then apply any post-selection filter (e.g. ソフィア|さざ波に揺られて EX1:
+      // "一番右に配置されている味方のATK... / 対象が魔族または闇属性の場合、ノーツを7前方に移動" — never fall back to slot 4!).
+      const cand = [...validIndices].sort((a, b) => (members[b].position ?? b + 1) - (members[a].position ?? a + 1));
+      return byFilter(cand.slice(0, Math.max(1, lanes)));
     }
     case 'leftmost_n': {
-      const cand = byFilter(validIndices);
-      cand.sort((a, b) => (members[a].position ?? a + 1) - (members[b].position ?? b + 1));
-      return cand.slice(0, Math.max(1, lanes));
+      const cand = [...validIndices].sort((a, b) => (members[a].position ?? a + 1) - (members[b].position ?? b + 1));
+      return byFilter(cand.slice(0, Math.max(1, lanes)));
     }
     default:
       return byFilter(validIndices);
@@ -713,8 +713,10 @@ export function parseSisterLoopSpec(sis) {
 
   for (const cl of aClauses) {
     if (cl.startsWith('※')) continue;
-    const clCond = cl.includes('味方全体') ? null : parseSisterCondition(cl);
-    if (cl.includes('味方全体')) lastClauseCond = null;
+    // Strip count-scaling expressions like `ヒールタイプの数×50%` so they never hijack `lastClauseCond` (e.g. [SIS] アナ【新春】).
+    const clForCond = cl.replace(/[^/。、×+＋]*?(?:の味方)?の数×/g, '');
+    const clCond = clForCond.includes('味方全体') ? null : parseSisterCondition(clForCond);
+    if (clForCond.includes('味方全体')) lastClauseCond = null;
     else if (clCond) lastClauseCond = clCond;
 
     // 1. Direct EX gauge gain (ヴィーナス: EXゲージ100増加)
@@ -1799,7 +1801,10 @@ function evalLoopClauseGate(gate, ctx) {
     if (profs.size < gate.minDistinctProf) return false;
   }
   if (gate.allyCount) {
-    const cnt = members.filter((m) => m?.valid && memberMatchesFilter(m, gate.allyCount.filter || [])).length;
+    const flt = gate.allyCount.filter || [];
+    const cnt = members.filter((m) =>
+      m?.valid && (gate.allyCount.matchAll ? flt.every((tag) => memberMatchesSingleTag(m, tag)) : memberMatchesFilter(m, flt))
+    ).length;
     if (cnt < gate.allyCount.min) return false;
   }
   return true;
@@ -1891,6 +1896,18 @@ function collectSkillEnemyStatusGrants(sk, enemyCount, castCtx = null) {
         grants.push({ key: '帯電', enemiesAdded: clHitCount, durationCt: mDur ? Number(mDur[1]) : 20 });
       }
     }
+    if (/ATK[^/。\n]*?ダウン/.test(cl) && !/ATKダウンを付与されている/.test(cl) && !/自身のATK/.test(cl)) {
+      let ok = true;
+      const mReqUse = cl.match(/自身のEXスキル1の使用が(\d+)回目以降/);
+      if (mReqUse) {
+        const curUses = Number(castCtx?.selfEx1Uses ?? 0);
+        if (curUses < Number(mReqUse[1])) ok = false;
+      }
+      if (ok) {
+        const mDur = cl.match(/ダウン[^/。\n]*?[（(](?:\[通\]\d+(?:CT)?\[EX\])?(\d+)CT[）)]/);
+        grants.push({ key: 'ATKダウン', enemiesAdded: clHitCount, durationCt: mDur ? Number(mDur[1]) : 40 });
+      }
+    }
   }
   return grants;
 }
@@ -1898,6 +1915,17 @@ function collectSkillEnemyStatusGrants(sk, enemyCount, castCtx = null) {
 function getNotesAdvanceValue(advEntry, targetMember, mode = 'min', casterMember = null, rush = 0, extraCtx = null) {
   let vmin = advEntry.min;
   let vmax = advEntry.max;
+  if (Array.isArray(advEntry.hpThresholds) && advEntry.hpThresholds.length > 0 && extraCtx?.partyHpPct != null) {
+    const hpNow = Number(extraCtx.partyHpPct);
+    const sortedHp = [...advEntry.hpThresholds].sort((a, b) => a.maxHpPct - b.maxHpPct);
+    for (const t of sortedHp) {
+      if (hpNow <= t.maxHpPct) {
+        vmin = t.min;
+        vmax = t.max;
+        break;
+      }
+    }
+  }
   if (advEntry.subAttrUpgrade && Array.isArray(extraCtx?.members)) {
     const reqAttr = advEntry.subAttrUpgrade.attr;
     if (extraCtx.members.some((mm) => mm?.valid && mm.subAttr === reqAttr)) {
@@ -1936,7 +1964,9 @@ function getNotesAdvanceValue(advEntry, targetMember, mode = 'min', casterMember
     const matchFoh = cb.onFoh && Boolean(extraCtx?.fohActive);
     const matchOh = cb.onOverheal && Boolean(extraCtx?.overhealActive);
     const matchHd = cb.onHealDrive && Boolean(extraCtx?.healDriveActive);
-    const matchChg = cb.onCharged && Boolean(extraCtx?.targetCharged || extraCtx?.casterCharged);
+    // In Kurusta (e.g. 聖沙|嵐を翔る射手 EX2), `チャージ状態の時` checks CASTER's charged state, not target's!
+    const matchChg = cb.onCharged && Boolean(extraCtx?.casterCharged);
+    const matchEnemyAtkDown = cb.onEnemyAtkDown && Number(extraCtx?.enemyAtkDownCount || 0) >= 1;
     const matchRush = cb.minRush > 0 && rush >= cb.minRush;
     const matchFilter =
       !cb.diffMainAttr &&
@@ -1946,11 +1976,13 @@ function getNotesAdvanceValue(advEntry, targetMember, mode = 'min', casterMember
       !cb.onOverheal &&
       !cb.onHealDrive &&
       !cb.onCharged &&
+      !cb.onEnemyAtkDown &&
+      !cb.onTargetStunned &&
       !cb.minRush &&
       cb.filter &&
       cb.filter.length > 0 &&
       memberMatchesFilter(targetMember, cb.filter);
-    if (matchDiffMain || matchDiffAtk || matchSubAttr || matchFoh || matchOh || matchHd || matchChg || matchRush || matchFilter) {
+    if (matchDiffMain || matchDiffAtk || matchSubAttr || matchFoh || matchOh || matchHd || matchChg || matchEnemyAtkDown || matchRush || matchFilter) {
       vmin = cb.min;
       vmax = cb.max;
     }
@@ -1991,7 +2023,10 @@ function evaluateExGainEntry(eg, ctx) {
       if (darkProfs.size < g.darkDistinctProfessions) return 0;
     }
     if (g.allyCount) {
-      const cnt = members.filter((m) => m?.valid && memberMatchesFilter(m, g.allyCount.filter)).length;
+      const flt = g.allyCount.filter || [];
+      const cnt = members.filter((m) =>
+        m?.valid && (g.allyCount.matchAll ? flt.every((tag) => memberMatchesSingleTag(m, tag)) : memberMatchesFilter(m, flt))
+      ).length;
       if (cnt < g.allyCount.min) return 0;
     }
   }
@@ -3030,14 +3065,15 @@ export function buildSteadySyncPlan(dbIndex, team, loopConfig, damageEval = null
   };
 }
 
-function simulateSteadyEnemyStatusByBeat(beats, members, dbIndex, ctInterval, raidEnemies) {
-  const apps = { 萎縮: [], 混乱: [], 百合: [], 融解: [], 魔障: [], 帯電: [] };
+function simulateSteadyEnemyStatusByBeat(beats, members, dbIndex, ctInterval, raidEnemies, priorEx1BySlot = null) {
+  const apps = { 萎縮: [], 混乱: [], 百合: [], 融解: [], 魔障: [], 帯電: [], ATKダウン: [] };
   const numBeats = Math.max(1, beats.length);
   const cycleCt = Math.max(1, numBeats * Math.max(1, ctInterval));
   // Warm up enough cycles to cover max enemy-status duration (50CT+) so steady counts converge across wrap-around
   const warmupCycles = Math.min(60, Math.ceil(120 / cycleCt) + 1);
   const totalPasses = warmupCycles + 1;
   const beatStatusAfter = beats.map(() => [null, null, null, null, null]);
+  const ex1Uses = [0, 1, 2, 3, 4].map((i) => Number(priorEx1BySlot?.[i] || 0));
 
   const countKey = (k) => {
     const arr = apps[k];
@@ -3065,7 +3101,8 @@ function simulateSteadyEnemyStatusByBeat(beats, members, dbIndex, ctInterval, ra
         if (!m?.valid) continue;
         const sk = dbIndex.skillByKey.get(`${m.cardKey}|${act.action}`);
         if (!sk) continue;
-        for (const g of collectSkillEnemyStatusGrants(sk, raidEnemies)) {
+        if (act.action.startsWith('EX1')) ex1Uses[act.slotIdx] += 1;
+        for (const g of collectSkillEnemyStatusGrants(sk, raidEnemies, { selfEx1Uses: ex1Uses[act.slotIdx] })) {
           if (!apps[g.key]) apps[g.key] = [];
           apps[g.key].push({ enemiesAdded: g.enemiesAdded, remainingCt: g.durationCt });
         }
@@ -3077,6 +3114,7 @@ function simulateSteadyEnemyStatusByBeat(beats, members, dbIndex, ctInterval, ra
             融解: countKey('融解'),
             魔障: countKey('魔障'),
             帯電: countKey('帯電'),
+            ATKダウン: countKey('ATKダウン'),
           };
         }
       }
@@ -3355,7 +3393,14 @@ export function analyzeSteadyLoop(dbIndex, team, loopConfig, damageEval = null, 
     beatCasterCharged,
     initCounters: steadyInitCounters.perSlot,
   });
-  const beatEnemyStatusAfter = simulateSteadyEnemyStatusByBeat(beats, members, dbIndex, ctInterval, raidEnemies);
+  const beatEnemyStatusAfter = simulateSteadyEnemyStatusByBeat(
+    beats,
+    members,
+    dbIndex,
+    ctInterval,
+    raidEnemies,
+    steadyInitCounters.map((c) => c.priorEx1)
+  );
 
   for (const beat of beats) {
     const isAllChg = beat.actions.length > 0 && beat.actions.every((a) => a.action === '蓄力');
@@ -3455,14 +3500,19 @@ export function analyzeSteadyLoop(dbIndex, team, loopConfig, damageEval = null, 
           }
         } else if (ef.kind === 'ct_shorten') {
           const cov = ef.once ? Math.min(1, triggersPerCycle) : Math.min(1, ((ef.durationCt || 5) / Math.max(1, cycleCt)) * triggersPerCycle);
-          for (const ti of validIndices) {
-            if (ef.scope === 'unison' || ef.scope === 'charged' || ef.scope === 'all' || memberMatchesCondition(members[ti], ef.cond)) {
-              sisterAutoCtShorten[ti] += ef.pct * cov;
+          if (ef.scope === 'backmost') {
+            const slowest = [...validIndices].sort((a, b) => members[b].ctMax - members[a].ctMax)[0];
+            if (slowest != null) sisterAutoCtShorten[slowest] += ef.pct * cov;
+          } else {
+            for (const ti of validIndices) {
+              if (ef.scope === 'unison' || ef.scope === 'charged' || (ef.scope === 'all' && memberMatchesCondition(members[ti], ef.cond))) {
+                sisterAutoCtShorten[ti] += ef.pct * cov;
+              }
             }
           }
           slotCtShortenDesc = `${ef.pct}%×${Math.round(cov * 100)}%`;
         } else if (ef.kind === 'notes_advance') {
-          const amt = ef.rush100Amount ? ef.rush100Amount : ef.amount;
+          const amt = ef.rush100Amount && steadyRush >= 100 ? ef.rush100Amount : ef.amount;
           const advPerCycle = amt * triggersPerCycle;
           if (ef.scope === 'backmost') {
             // Apply to the slowest valid member in cycle
@@ -3685,6 +3735,24 @@ export function analyzeSteadyLoop(dbIndex, team, loopConfig, damageEval = null, 
     }
   }
 
+  // Pre-scan steady-cycle stealth grants so stealth_allies pulls (ヒトリ EX1 / ジャクリーヌ EX2) resolve accurately in steady mode
+  const steadyStealth = [false, false, false, false, false];
+  for (const b of beats) {
+    const bActive = b.actions.map((a) => a.slotIdx);
+    for (const a of b.actions || []) {
+      const m = members[a.slotIdx];
+      if (!m?.valid || a.action === '普攻' || a.action === '蓄力' || a.action === 'Unison') continue;
+      const sk = dbIndex.skillByKey.get(`${m.cardKey}|${a.action}`);
+      if (!sk?.loop) continue;
+      if (sk.loop.grantsStealth) steadyStealth[a.slotIdx] = true;
+      for (const sg of sk.loop.stealthGrant || []) {
+        const sTgts = resolveLoopTargets(sg.target, a.slotIdx, members, dummyPos, bActive, { stealth: steadyStealth });
+        for (const ti of sTgts) steadyStealth[ti] = true;
+      }
+    }
+  }
+  const steadyPartyHpPct = fohActive || steadyHealDriveOn ? 300 : 100;
+
   for (const beat of beats) {
     const activeIndices = beat.actions.map((a) => a.slotIdx);
     const activeCount = activeIndices.length;
@@ -3787,7 +3855,10 @@ export function analyzeSteadyLoop(dbIndex, team, loopConfig, damageEval = null, 
             if (adv.gate && !evalLoopClauseGate(adv.gate, steadyAdvGateCtx)) continue;
             if (!evalNotesAdvanceExtraGate(sk, adv, steadyAdvGateCtx)) continue;
             const effTarget = adv.chargedAllAllies && isCasterCharged ? { scope: 'all_allies', filter: [] } : adv.target;
-            const tgts = resolveLoopTargets(effTarget, act.slotIdx, members, dummyPos, activeIndices);
+            let tgts = resolveLoopTargets(effTarget, act.slotIdx, members, dummyPos, activeIndices, { stealth: steadyStealth });
+            if (adv.raw && String(adv.raw).includes('サブ属性が付与されている味方')) {
+              tgts = tgts.filter((ti) => Boolean(members[ti]?.subAttr));
+            }
             for (const ti of tgts) {
               if (ti === act.slotIdx) continue;
               const advVal = getNotesAdvanceValue(
@@ -3804,6 +3875,8 @@ export function analyzeSteadyLoop(dbIndex, team, loopConfig, damageEval = null, 
                   healDriveActive: steadyAdvGateCtx.healDriveActive,
                   targetCharged: Boolean(beatStartCharged[beat.index]?.[ti]),
                   casterCharged: isCasterCharged,
+                  partyHpPct: steadyPartyHpPct,
+                  enemyAtkDownCount: beatEnemyCounts?.ATKダウン ?? 0,
                 }
               );
               if (!activeIndices.includes(ti)) {
@@ -3811,6 +3884,18 @@ export function analyzeSteadyLoop(dbIndex, team, loopConfig, damageEval = null, 
                 beatAdvanceToSlot[beat.index][ti] += advVal;
                 notesGiven.push({ to: ti, name: members[ti].char, amount: advVal });
               }
+            }
+          }
+          // Estimate steady-cycle elevator / warp (allyWarp) pull for the slowest/backmost non-acting ally
+          for (const aw of sk.loop.allyWarp || []) {
+            const offBeat = validIndices.filter((ti) => !activeIndices.includes(ti));
+            if (offBeat.length === 0) continue;
+            const slowest = [...offBeat].sort((a, b) => members[b].ctMax - members[a].ctMax || b - a)[0];
+            if (slowest != null) {
+              const estWarpGain = Math.max(1, Math.min(8, Math.round((members[slowest].ctMax - CT_SHORTEN_FLOOR) * 0.5)));
+              memberAdvanceReceived[slowest] += estWarpGain;
+              beatAdvanceToSlot[beat.index][slowest] += estWarpGain;
+              notesGiven.push({ to: slowest, name: `${members[slowest].char}(电梯估)`, amount: estWarpGain });
             }
           }
         }
@@ -4538,7 +4623,7 @@ function applySisterActiveEffectsInTimeline(sSpec, ctx) {
       if (ef.scope === 'unison') {
         tgts = active.filter((i) => members[i]?.valid);
       } else if (ef.scope === 'charged') {
-        tgts = active.filter((i) => ctx.wasChargedMap[i]);
+        tgts = validIndices.filter((i) => ctx.wasChargedMap?.[i] || ctx.charged?.[i]);
       } else if (ef.scope === 'backmost') {
         tgts = [...sisBackmostGroup];
       } else {
@@ -4986,7 +5071,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
   const pendingExRefunds = [];
   const skillUseCountsByKey = {};
   const initAwakeEvents = [];
-  const enemyStatusApplications = { 萎縮: [], 混乱: [], 百合: [], 融解: [], 魔障: [], 帯電: [] };
+  const enemyStatusApplications = { 萎縮: [], 混乱: [], 百合: [], 融解: [], 魔障: [], 帯電: [], ATKダウン: [] };
   const getEnemyStatusCount = (statusKey) => {
     const arr = enemyStatusApplications[statusKey];
     if (!arr || arr.length === 0) return 0;
@@ -6131,6 +6216,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
         rush,
         validIndices,
         wasChargedMap,
+        charged,
         fohActive: isFohLive(),
         onNotesMove: (slotIdx, beforeP, afterP, isWarp) =>
           checkFestivePresentContact(slotIdx, beforeP, afterP, isWarp, awakeEvents, stepExRef, { deferToNextCtStart: true }),
@@ -6139,7 +6225,16 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
         applyPartyHealPct(res.healPct);
       }
       if (res.pullEvents && res.pullEvents.length > 0) {
-        for (const pe of res.pullEvents) awakePullEvents.push({ ...pe, phase });
+        for (const pe of res.pullEvents) {
+          awakePullEvents.push({ ...pe, phase });
+          if (phase === 'post_return') {
+            const aLog = actionLogs.find((a) => a.slotIdx === pe.slotIdx);
+            if (aLog) {
+              const prevFrom = aLog.pulledAfterReturn ? aLog.pulledAfterReturn.from : pe.from;
+              aLog.pulledAfterReturn = { from: prevFrom, to: pe.after, by: pe.by };
+            }
+          }
+        }
       }
       if (res.exGain > 0) {
         addExCapped(res.exGain, {
@@ -6158,7 +6253,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
         rush += res.rushDelta;
         if (Math.floor(rush / 30) > Math.floor(rPrev / 30)) markSisterTrigger('rush_30');
       }
-      const trigPos = phase === 'pre' ? -1 : phase === 'post_unison' ? execOrder.length : postTriggerOrderPos[si] >= 0 ? postTriggerOrderPos[si] : execOrder.length;
+      const trigPos = phase === 'pre' ? -1 : phase === 'post_return' || phase === 'pre_return' || phase === 'post_unison' ? execOrder.length : postTriggerOrderPos[si] >= 0 ? postTriggerOrderPos[si] : execOrder.length;
       sisterTriggeredThisStep[si] = true;
       postTriggerReady[si] = false;
       postTriggerOrderPos[si] = -1;
@@ -7058,6 +7153,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
                 融解: getEnemyStatusCount('融解'),
                 魔障: getEnemyStatusCount('魔障'),
                 帯電: getEnemyStatusCount('帯電'),
+                ATKダウン: getEnemyStatusCount('ATKダウン'),
               };
               // リィベル|深淵書庫の管理者 EX1: 魔障が付与されている敵が5体以上の場合、自身の行動CT50％短縮（1CT）
               if (sk.title === '深淵書庫の管理者' && String(sk.skill || '').startsWith('EX1') && (enemyStatusAtCast.魔障 || 0) >= 5) {
@@ -7125,6 +7221,8 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
                     healDriveActive: loopGateCtx.healDriveActive,
                     targetCharged: Boolean(charged[ti]),
                     casterCharged: skillWasCharged,
+                    partyHpPct: Math.round(partyHpPct),
+                    enemyAtkDownCount: enemyStatusAtCast?.ATKダウン || 0,
                   };
                   const amt = getNotesAdvanceValue(
                     adv,
@@ -7985,13 +8083,13 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
         detail: uniDetailParts.join(' '),
       });
     }
-    // 5B. Post-unison check: if Unison EX bonus pushed EX 299 -> 300+, fire any full-gauge ex_cross_300_up Sister (ルネア / 梨緒【水着】 / ナターシャ【HW】)
+    // 5B. Post-unison check (BEFORE actors return to timeline): if Unison EX bonus pushed EX 299 -> 300+, fire any full-gauge ex_cross_300_up Sister
     for (let si = 0; si < 2; si++) {
       const sSpec = sisterProfile.slots[si];
       if (!sSpec || sisterTriggeredThisStep[si]) continue;
       const pol = getSisterPolicy(si);
       if (pol === 'auto' && postTriggerReady[si]) {
-        fireSisterSlot(si, sSpec, 'post_unison');
+        fireSisterSlot(si, sSpec, 'pre_return');
       }
     }
 
@@ -8019,7 +8117,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
       if (sSpec.triggerKind !== 'unison_after' && sSpec.triggerKind !== 'any_ally_action_end') continue;
       const pol = getSisterPolicy(si);
       if (pol === 'force_on' || (pol === 'auto' && postTriggerReady[si])) {
-        fireSisterSlot(si, sSpec, 'post_unison');
+        fireSisterSlot(si, sSpec, 'post_return');
       }
     }
 
@@ -8336,8 +8434,14 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
     for (const pe of st.awakePullEvents || []) {
       const ti = Number.isInteger(pe.slotIdx) ? pe.slotIdx : -1;
       if (ti < 0 || ti >= 5) continue;
-      if (pe.phase === 'post_unison' || pe.phase === 'post_return') postPullsBySlot[ti].push(pe);
-      else prePullsBySlot[ti].push(pe);
+      // Post-return pulls (Step 6B awake align / Step 6C post-return Sisters like リィベル & ネーゼマイン【HW】)
+      // affect BOTH newly-returned acting slots (postPullsBySlot) AND waiting on-track slots (prePullsBySlot)!
+      if (pe.phase === 'post_return' || pe.phase === 'post_unison') {
+        if (arrivedSet.has(ti)) postPullsBySlot[ti].push(pe);
+        else prePullsBySlot[ti].push(pe);
+      } else {
+        prePullsBySlot[ti].push(pe);
+      }
     }
 
     // 1) Update non-acting slots: advance by dt * spd, then apply pre-return pulls/warps

@@ -389,6 +389,7 @@ export function renderExLoopPage(ctx) {
             <span class="badge el-${esc(m.attribute)}" style="font-size:10.5px;padding:1px 6px">${esc(m.attribute)}${m.race ? ` · ${esc(m.race)}` : ''}</span>
             ${m.attackType ? `<span class="badge atk-${esc(m.attackType)}" style="font-size:10.5px;padding:1px 6px" title="武器/攻击类型：${esc(m.attackType)}">${EX_ATK_TYPE_ICON[m.attackType] || ''}${esc(m.attackType)}</span>` : ''}
             ${m.profession ? `<span class="badge badge-muted" style="font-size:10px;padding:1px 5px" title="${esc(m.profession)}">${esc(EX_PROF_SHORT[m.profession] || m.profession)}</span>` : ''}
+            ${m.belonging && m.belonging !== '所属なし' ? `<span class="badge badge-muted" style="font-size:9.5px;padding:1px 5px" title="所属势力：${esc(m.belonging)}（用于判定「流星学園 / 流星学園附属 / 新星学園 / 守護天使 / 極星学園 / コラプサー / ネビュラ」等阵营拉条与增益）">${esc(m.belonging)}</span>` : ''}
             ${cardAdvBadge}
           </div>
         </div>

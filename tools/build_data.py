@@ -338,7 +338,10 @@ def _extract_leading_gate(clause: str) -> tuple[dict, str]:
         if m_ac := re.search(r"([^、,]+?)の味方を(\d+)体以上編成", cond):
             flt = _extract_filter(m_ac.group(1))
             if flt:
-                gate["allyCount"] = {"filter": flt, "min": int(m_ac.group(2))}
+                ac_obj = {"filter": flt, "min": int(m_ac.group(2))}
+                if "かつ" in m_ac.group(1) and len(flt) >= 2:
+                    ac_obj["matchAll"] = True
+                gate["allyCount"] = ac_obj
         if m_dp := re.search(r"異なるタイプの味方を(\d+)体以上編成", cond):
             gate["minDistinctProf"] = int(m_dp.group(1))
         if m_da := re.search(r"異なる(?:メイン)?属性(?:の味方)?が(\d+)(?:体|種類)以上", cond):
@@ -714,8 +717,22 @@ def parse_loop_effects(skill_label: str, text: str, is_sister: bool = False) -> 
                 vmin = float(m_adv.group(1))
                 vmax = float(m_adv.group(2)) if (m_adv.lastindex and m_adv.lastindex >= 2 and m_adv.group(2)) else vmin
                 cond_bonus = None
-                m_cb = re.search(r"[（(](.+?)(?:の場合|の時)[、,]?\s*(\d+)(?:[～〜~](\d+))?[）)]", sub_cl)
-                if m_cb:
+                hp_thresholds = None
+                m_hp_multi = re.findall(r"(\d+)[％%]以下時は(\d+)(?:[～〜~](\d+))?", sub_cl)
+                if m_hp_multi:
+                    hp_thresholds = sorted(
+                        [
+                            {
+                                "maxHpPct": int(hp_pct),
+                                "min": float(hp_min),
+                                "max": float(hp_max or hp_min),
+                            }
+                            for hp_pct, hp_min, hp_max in m_hp_multi
+                        ],
+                        key=lambda x: x["maxHpPct"],
+                    )
+                m_cb = re.search(r"[（(](.+?)(?:の?場合|の時)[、,]?\s*(\d+)(?:[～〜~](\d+))?[）)]", sub_cl)
+                if m_cb and not hp_thresholds:
                     cond_txt = m_cb.group(1)
                     bmin = float(m_cb.group(2))
                     bmax = float(m_cb.group(3) or m_cb.group(2))
@@ -730,11 +747,13 @@ def parse_loop_effects(skill_label: str, text: str, is_sister: bool = False) -> 
                         "onOverheal": ("オーバーヒール状態" in cond_txt and "フルオーバーヒール" not in cond_txt),
                         "onHealDrive": "ヒールドライブ状態" in cond_txt,
                         "onCharged": "チャージ状態" in cond_txt,
+                        "onEnemyAtkDown": "ATKダウン" in cond_txt,
+                        "onTargetStunned": "スタン中" in cond_txt,
                         "minRush": int(m_cb_rush.group(1)) if m_cb_rush else 0,
                         "min": bmin,
                         "max": bmax,
                     }
-                notes_advance.append({
+                adv_entry = {
                     "target": sub_tgt,
                     "min": vmin,
                     "max": vmax,
@@ -742,7 +761,10 @@ def parse_loop_effects(skill_label: str, text: str, is_sister: bool = False) -> 
                     "chargedAllAllies": "チャージ状態の時、対象が味方全体となる" in sub_cl,
                     "gate": dict(cl_gate) if cl_gate else None,
                     "raw": cl,
-                })
+                }
+                if hp_thresholds:
+                    adv_entry["hpThresholds"] = hp_thresholds
+                notes_advance.append(adv_entry)
 
         # 2. Action CT shorten / delay (fixed %, dynamic distinct-main-attr %, parenthesized condBonus, EX-gauge gated, or one-shot)
         ct_min_ex = 0

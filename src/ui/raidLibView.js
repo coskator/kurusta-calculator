@@ -516,7 +516,10 @@ function matchSisterTag(sis, loopSpec, sisTag, tsSkill, actSkill) {
   if (!sisTag) return true;
   const allTxt = `${sis.passiveText || ''} ${sis.trigger || ''} ${sis.activeText || ''}`;
   const tags = [...(loopSpec?.passiveTags || []), ...(loopSpec?.activeTags || [])].join(' ');
-  if (sisTag === 'notes') return Boolean(loopSpec?.activeEffects?.notesAdvance?.length) || /ノーツ.*前|前方移動/.test(allTxt);
+  if (sisTag === 'notes') {
+    const hasActNotes = Array.isArray(loopSpec?.activeEffects) && loopSpec.activeEffects.some((e) => e.kind === 'notes_advance' || String(e.kind || '').startsWith('warp_'));
+    return hasActNotes || /ノーツ.*前|前方移動|ACTバーに強制移動|タイムライン上1の位置|前から2番目の味方と同じ位置/.test(allTxt);
+  }
   if (sisTag === 'ct') return Boolean(loopSpec?.passives?.ctShortenPct || loopSpec?.activeEffects?.ctShorten?.length) || /行動CT.*短縮|CT短縮/.test(allTxt);
   if (sisTag === 'exGain') return Boolean(loopSpec?.passives?.initEx || loopSpec?.activeEffects?.exGain || loopSpec?.passives?.exUp) || /EXゲージ.*(?:増加|回復|アップ)|EX上昇/.test(allTxt);
   if (sisTag === 'uniEx') return Boolean(loopSpec?.passives?.unisonExPct) || /ユニゾンアタック.*(?:EX|ダメージ)/.test(allTxt) || /合击/.test(tags);

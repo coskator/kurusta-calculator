@@ -10557,3 +10557,322 @@ test('Total War auto early-break transition directly to post-break & EX-loop shi
   assert.equal(r3Unbroken.effectiveShield1Len, 10);
   assert.ok(r3Unbroken.evaluation.shield1Rem > 0);
 });
+
+test('Pull audit v3.2.7: リア|トロピカルミエル EX2/EX2+ target filtering (人間 / 流星学園 vs 流星学園附属 & second race)', () => {
+  const team = {
+    name: 'LiaPullTest',
+    autoBaseStats: true,
+    members: [
+      { char: 'リア', face: 'トロピカルミエル', tier: 'C3' },            // 光 / 人間 / 流星学園
+      { char: 'ヴィーナス《神光》', face: 'ノヴァゴッデス', tier: 'C3' }, // 光 / 人間、神族 / 新星学園 (second race 人間 -> MATCH)
+      { char: 'ルリエル', face: '加護の角笛', tier: 'C3' },              // 光 / 神族 / 流星学園 (belonging 流星学園 -> MATCH)
+      { char: 'セシア《前夜》', face: '夜明けにみるユメ', tier: 'C3' },   // 光 / 神族 / 流星学園附属/守護天使 (附属 != 流星学園 -> NO MATCH)
+      { char: 'サーシャ', face: 'アイスクイーン', tier: 'C3' },          // 水 / 魔族 / 新星学園 (NO MATCH)
+    ],
+    sister1: '',
+    sister2: '',
+  };
+
+  // EX2 (+7)
+  const tlEx2 = simulateTimeline(dbIndex, team, {
+    timeStopReady: false,
+    members: [0, 1, 2, 3, 4].map(() => ({ tier: 'C3' })),
+    timeline: {
+      steps: 2,
+      initExOverride: 300,
+      initPositions: [1, 12, 12, 12, 12],
+      defaultActions: ['EX2', '普攻', '普攻', '普攻', '普攻'],
+    },
+  });
+  assert.equal(tlEx2.steps[0].actions[0].executed, 'EX2');
+  assert.deepEqual(tlEx2.steps[0].posAfter.slice(1), [4, 4, 11, 11], 'EX2 pulls 人間(secondRace) & 流星学園 by 7 (11->4), skips 流星学園附属 & 新星学園魔族');
+
+  // EX2+ (+10 when トロピカル状態 active)
+  const tlEx2p = simulateTimeline(dbIndex, team, {
+    timeStopReady: false,
+    members: [{ tier: 'C3', startAwake: true }, { tier: 'C3' }, { tier: 'C3' }, { tier: 'C3' }, { tier: 'C3' }],
+    timeline: {
+      steps: 2,
+      initExOverride: 300,
+      initPositions: [1, 14, 14, 14, 14],
+      defaultActions: ['EX2', '普攻', '普攻', '普攻', '普攻'],
+    },
+  });
+  assert.equal(tlEx2p.steps[0].actions[0].executed, 'EX2+');
+  assert.deepEqual(tlEx2p.steps[0].posAfter.slice(1), [3, 3, 13, 13], 'EX2+ pulls 人間(secondRace) & 流星学園 by 10 (13->3)');
+});
+
+test('Pull audit v3.2.7: AND (かつ) allyCount gate on セシア《前夜》 EX1 & トレジアンナ EX1', () => {
+  // 2 Light+God (セシア《前夜》, ルリエル) + 1 Light+Human (リア) + 1 Water+God (ロロット) -> OR count = 4 >= 3, but AND (神族かつ光属性) count = 2 < 3!
+  const teamFail = {
+    name: 'SesiaAndFail',
+    autoBaseStats: true,
+    members: [
+      { char: 'セシア《前夜》', face: '夜明けにみるユメ', tier: 'C3' }, // 光 + 神族
+      { char: 'ルリエル', face: '加護の角笛', tier: 'C3' },             // 光 + 神族
+      { char: 'リア', face: 'トロピカルミエル', tier: 'C3' },           // 光 + 人間 (not God)
+      { char: 'ロロット', face: '碧水のミューズ', tier: 'C3' },         // 水 + 神族 (not Light)
+      { char: 'サーシャ', face: 'アイスクイーン', tier: 'C3' },         // 水 + 魔族
+    ],
+    sister1: '',
+    sister2: '',
+  };
+  const tlFail = simulateTimeline(dbIndex, teamFail, {
+    timeStopReady: false,
+    members: [0, 1, 2, 3, 4].map(() => ({ tier: 'C3' })),
+    timeline: {
+      steps: 2,
+      initExOverride: 300,
+      initPositions: [1, 12, 12, 12, 12],
+      defaultActions: ['EX1', '普攻', '普攻', '普攻', '普攻'],
+    },
+  });
+  assert.deepEqual(tlFail.steps[0].posAfter.slice(1), [11, 11, 11, 11], 'セシア《前夜》 EX1 must NOT pull when only 2 allies are BOTH God AND Light');
+
+  // Replace リア with フェニエル (光 + 神族) -> AND count = 3 >= 3 -> pulls God OR Light by 5!
+  const teamPass = {
+    ...teamFail,
+    members: [
+      teamFail.members[0],
+      teamFail.members[1],
+      { char: 'フェニエル', face: 'マッチ売りの天使', tier: 'C3' }, // 光 + 神族 (3rd Light+God!)
+      teamFail.members[3],                                          // 水 + 神族 (pulled via OR target!)
+      teamFail.members[4],                                          // 水 + 魔族 (not pulled)
+    ],
+  };
+  const tlPass = simulateTimeline(dbIndex, teamPass, {
+    timeStopReady: false,
+    members: [0, 1, 2, 3, 4].map(() => ({ tier: 'C3' })),
+    timeline: {
+      steps: 2,
+      initExOverride: 300,
+      initPositions: [1, 12, 12, 12, 12],
+      defaultActions: ['EX1', '普攻', '普攻', '普攻', '普攻'],
+    },
+  });
+  assert.deepEqual(tlPass.steps[0].posAfter.slice(1), [6, 6, 6, 11], 'セシア《前夜》 EX1 pulls all God OR Light allies by 5 once >=3 allies are BOTH God AND Light');
+});
+
+test('Pull audit v3.2.7: ネーゼマイン|逆転ダイスロール EX1 sub-attr 4->7, ソフィア|さざ波に揺られて EX1 rightmost post-filter, 聖沙|嵐を翔る射手 EX2 caster-charged', () => {
+  // 1. ネーゼマイン|逆転ダイスロール EX1: grants sub-attr to left/right 1 lane before pulling Fire/Water 4 -> 7!
+  const teamDice = {
+    name: 'DiceSubAttrPull',
+    autoBaseStats: true,
+    members: [
+      { char: 'サーシャ', face: 'アイスクイーン', tier: 'C3' },           // slot 0 (left 1 of slot 1, 水 -> gets 炎 subAttr -> pulled 7!)
+      { char: 'ネーゼマイン', face: '逆転ダイスロール', tier: 'C3' },     // slot 1 (caster)
+      { char: 'フェニエル', face: '蒼炎の雛天使', tier: 'C3' },           // slot 2 (right 1 of slot 1, 炎 -> gets 水 subAttr -> pulled 7!)
+      { char: 'フィオナ', face: '渚の星徒会長', tier: 'C3' },             // slot 3 (out of lane range, 水, no subAttr -> pulled 4!)
+      { char: 'ルリエル', face: '加護の角笛', tier: 'C3' },               // slot 4 (光, no subAttr -> NOT pulled)
+    ],
+    sister1: '',
+    sister2: '',
+  };
+  const tlDice = simulateTimeline(dbIndex, teamDice, {
+    timeStopReady: false,
+    members: [0, 1, 2, 3, 4].map(() => ({ tier: 'C3' })),
+    timeline: {
+      steps: 2,
+      initExOverride: 300,
+      initPositions: [12, 1, 12, 12, 12],
+      defaultActions: ['普攻', 'EX1', '普攻', '普攻', '普攻'],
+    },
+  });
+  assert.equal(tlDice.steps[0].posAfter[0], 4, 'Left-1 ally gets subAttr before pull -> pulled 7 (11->4)');
+  assert.equal(tlDice.steps[0].posAfter[2], 4, 'Right-1 ally gets subAttr before pull -> pulled 7 (11->4)');
+  assert.equal(tlDice.steps[0].posAfter[3], 7, 'Out-of-lane Water ally without subAttr -> pulled 4 (11->7)');
+  assert.equal(tlDice.steps[0].posAfter[4], 11, 'Non-Fire/Water ally -> not pulled');
+
+  // 2. ソフィア|さざ波に揺られて EX1: rightmost ally is Light/God (slot 4) while slot 3 is Dark/Demon -> MUST NOT fall back to slot 3!
+  const teamSofiaMiss = {
+    name: 'SofiaRightmostMiss',
+    autoBaseStats: true,
+    members: [
+      { char: 'ソフィア', face: 'さざ波に揺られて', tier: 'C3' },
+      { char: 'サーシャ', face: 'アイスクイーン', tier: 'C3' },
+      { char: 'フィオナ', face: '渚の星徒会長', tier: 'C3' },
+      { char: 'サーシャ', face: '夏のお姉ちゃん♪', tier: 'C3' },  // slot 3: Dark/Demon (NOT rightmost!)
+      { char: 'ルリエル', face: '加護の角笛', tier: 'C3' },        // slot 4: Light/God (rightmost, does NOT match Dark/Demon)
+    ],
+    sister1: '',
+    sister2: '',
+  };
+  const tlSofiaMiss = simulateTimeline(dbIndex, teamSofiaMiss, {
+    timeStopReady: false,
+    members: [0, 1, 2, 3, 4].map(() => ({ tier: 'C3' })),
+    timeline: {
+      steps: 2,
+      initExOverride: 300,
+      initPositions: [1, 12, 12, 12, 12],
+      defaultActions: ['EX1', '普攻', '普攻', '普攻', '普攻'],
+    },
+  });
+  assert.deepEqual(tlSofiaMiss.steps[0].posAfter.slice(1), [11, 11, 11, 11], 'Rightmost slot 4 is Light/God -> EX1 pulls nobody (does NOT fall back to slot 3)');
+
+  const teamSofiaHit = {
+    ...teamSofiaMiss,
+    members: [
+      teamSofiaMiss.members[0],
+      teamSofiaMiss.members[1],
+      teamSofiaMiss.members[2],
+      teamSofiaMiss.members[4],
+      teamSofiaMiss.members[3], // slot 4: Dark/Demon (rightmost!)
+    ],
+  };
+  const tlSofiaHit = simulateTimeline(dbIndex, teamSofiaHit, {
+    timeStopReady: false,
+    members: [0, 1, 2, 3, 4].map(() => ({ tier: 'C3' })),
+    timeline: {
+      steps: 2,
+      initExOverride: 300,
+      initPositions: [1, 12, 12, 12, 12],
+      defaultActions: ['EX1', '普攻', '普攻', '普攻', '普攻'],
+    },
+  });
+  assert.deepEqual(tlSofiaHit.steps[0].posAfter.slice(1), [11, 11, 11, 4], 'Rightmost slot 4 is Dark/Demon -> EX1 pulls slot 4 by 7 (11->4)');
+
+  // 3. 聖沙|嵐を翔る射手 EX2: onCharged checks CASTER charged, NOT target charged!
+  const teamSeisha = {
+    name: 'SeishaCasterCharged',
+    autoBaseStats: true,
+    members: [
+      { char: '聖沙', face: '嵐を翔る射手', tier: 'C3' },
+      { char: 'ルリエル', face: '加護の角笛', tier: 'C3' },
+      { char: 'フィオナ', face: '流星の姫君', tier: 'C3' },
+      { char: '', face: '', tier: 'C3' },
+      { char: '', face: '', tier: 'C3' },
+    ],
+    sister1: '',
+    sister2: '',
+  };
+  // Step 1: slot 1 charges (`蓄力`, returns at 13CT & holds charge). Step 2: uncharged 聖沙 casts EX2 -> pulls charged slot 1 by 3 (NOT 7!).
+  const tlSeisha = simulateTimeline(dbIndex, teamSeisha, {
+    timeStopReady: false,
+    members: [0, 1, 2, 3, 4].map(() => ({ tier: 'C3' })),
+    timeline: {
+      steps: 3,
+      initExOverride: 300,
+      initPositions: [2, 1, 15],
+      defaultActions: ['EX2', '蓄力', '普攻', '普攻', '普攻'],
+      stepOverrides: {
+        1: { actions: { 1: '蓄力' } },
+        2: { actions: { 0: 'EX2' } },
+      },
+    },
+  });
+  const s2Seisha = tlSeisha.steps[1];
+  const s2PullSlot1 = s2Seisha.actions[0].notesEvents.find((e) => e.slotIdx === 1);
+  assert.equal(s2PullSlot1?.amount, 3, 'Uncharged 聖沙 EX2 pulls charged teammate by 3 (not 7)');
+});
+
+test('Pull audit v3.2.7: [SIS] アナ【新春】 full-party pull, トリュファイナ EX2 ATKダウン 3->6, post-return Sister pullBackProbs & steady parity', () => {
+  // 1. [SIS] アナ【新春】 active pull must target ALL allies (not only HEAL!)
+  const anaSpec = parseSisterLoopSpec(dbIndex.sisterByName.get('アナ【新春】'));
+  const anaAdv = anaSpec.activeEffects.find((e) => e.kind === 'notes_advance');
+  assert.ok(anaAdv, '[SIS] アナ【新春】 has notes_advance');
+  assert.equal(anaAdv.cond, null, '[SIS] アナ【新春】 active pull targets full party (cond === null, not ヒール)');
+
+  // 2. トリュファイナ|月下魔弾の魔女兎 EX2: pulls Light allies by 3 normally, and by 6 when enemy has ATKダウン!
+  const teamTryph = {
+    name: 'TryphAtkDown',
+    autoBaseStats: true,
+    members: [
+      { char: 'トリュファイナ', face: '月下魔弾の魔女兎', tier: 'C3' }, // 光
+      { char: 'ヒトリ', face: 'ゴーストネイバー', tier: 'C3' },         // EX2 applies 敵全体 ATKダウン 40CT
+      { char: 'ルリエル', face: '加護の角笛', tier: 'C3' },             // 光 (waiting target)
+      { char: '', face: '', tier: 'C3' },
+      { char: '', face: '', tier: 'C3' },
+    ],
+    sister1: '',
+    sister2: '',
+  };
+  const tlNoDebuff = simulateTimeline(dbIndex, teamTryph, {
+    timeStopReady: false,
+    members: [0, 1, 2, 3, 4].map(() => ({ tier: 'C3' })),
+    timeline: {
+      steps: 2,
+      initExOverride: 400,
+      initPositions: [1, 15, 12],
+      defaultActions: ['EX2', '普攻', '普攻', '普攻', '普攻'],
+    },
+  });
+  assert.equal(tlNoDebuff.steps[0].posAfter[2], 8, 'Without enemy ATKダウン, トリュファイナ EX2 pulls Light ally by 3 (11->8)');
+
+  const tlWithDebuff = simulateTimeline(dbIndex, teamTryph, {
+    timeStopReady: false,
+    members: [0, 1, 2, 3, 4].map(() => ({ tier: 'C3' })),
+    timeline: {
+      steps: 3,
+      initExOverride: 400,
+      initPositions: [2, 1, 15],
+      defaultActions: ['EX2', 'EX2', '普攻', '普攻', '普攻'],
+    },
+  });
+  // Step 1: ヒトリ EX2 applies enemy ATKダウン (40CT). Step 2: トリュファイナ EX2 pulls ルリエル by 6!
+  const tryphPull = tlWithDebuff.steps[1].actions[0].notesEvents.find((e) => e.slotIdx === 2);
+  assert.equal(tryphPull?.amount, 6, 'With enemy ATKダウン active, トリュファイナ EX2 pulls Light ally by 6');
+
+  // 3. Post-return Sister リィベル (`unison_after`, requires rightmost ally in unison) updates BOTH actor `pulledAfterReturn` AND waiting-slot `pullBackProbs`!
+  const teamPostSis = {
+    name: 'PostReturnSisPull',
+    autoBaseStats: true,
+    members: [
+      { char: 'ウィステリア', face: '暗闇に呪われし者', tier: 'C3' }, // slot 0: 闇 / 魔法 (waiting slot at 4CT -> pulled 4->1 by リィベル!)
+      { char: 'フィオナ', face: '流星の姫君', tier: 'C3' },          // slot 1: 闇 / 魔法 (actor in unison)
+      { char: 'コハルコ', face: 'ビーチウィザード', tier: 'C3' },     // slot 2 (rightmost valid!): 闇 / 魔法 (actor in unison)
+      { char: '', face: '', tier: 'C3' },
+      { char: '', face: '', tier: 'C3' },
+    ],
+    sister1: 'リィベル', // unison_after (rightmost in unison): 闇/魔法 +3 pull
+    sister2: '',
+  };
+  const tlPostSis = simulateTimeline(dbIndex, teamPostSis, {
+    timeStopReady: false,
+    members: [0, 1, 2, 3, 4].map(() => ({ tier: 'C3' })),
+    timeline: {
+      steps: 2,
+      initExOverride: 200,
+      sisterActiveMode: 'auto',
+      sisterInitGauge: 100,
+      initPositions: [5, 1, 1],
+      defaultActions: ['普攻', '普攻', '普攻', '普攻', '普攻'],
+    },
+  });
+  const s1Post = tlPostSis.steps[0];
+  assert.ok(s1Post.sisterEvents.some((e) => e.name === 'リィベル'), 'Sister リィベル fires on Step 1 unison_after');
+  assert.ok(s1Post.actions[0].pulledAfterReturn, 'Post-return Sister pull records pulledAfterReturn on acting slot 1');
+  assert.equal(s1Post.actions[0].pulledAfterReturn.to, s1Post.posAfter[1], 'pulledAfterReturn.to matches final posAfter');
+  assert.equal(s1Post.posAfter[0], 1, 'Waiting Dark/Magic slot 0 pulled 4->1 by post-return Sister リィベル');
+  assert.equal(s1Post.pullBackProbs[0]?.probTo1, 1, 'pullBackProbs includes post-return Sister pull for waiting slot 0 (probTo1 === 1)');
+
+  // 4. Steady-state Sister CT shorten respects ef.cond (no `ef.scope === 'all'` short-circuit!) & steady stealth pull works!
+  const teamSteadyFix = {
+    name: 'SteadyFixTest',
+    autoBaseStats: true,
+    members: [
+      { char: 'ヒトリ', face: 'はにかみチシャ猫', tier: 'C3' },   // EX1: right-1 stealth + stealth_allies +7 pull
+      { char: 'ルリエル', face: '加護の角笛', tier: 'C3' },       // 光 / 神族 (NOT 雷/魔族 -> must NOT get ルルカ【Xmas】 CT shorten!)
+      { char: 'サーシャ', face: 'アイスクイーン', tier: 'C3' },   // 水 / 魔族 (IS 魔族 -> gets ルルカ【Xmas】 CT shorten!)
+      { char: '', face: '', tier: 'C3' },
+      { char: '', face: '', tier: 'C3' },
+    ],
+    sister1: 'ルルカ【Xmas】', // 魔族/雷 CT缩短 5% (5CT) on EX2
+    sister2: '',
+  };
+  const steadyRes = analyzeSteadyLoop(dbIndex, teamSteadyFix, {
+    timeStopReady: false,
+    members: [0, 1, 2, 3, 4].map(() => ({ tier: 'C3' })),
+    steady: {
+      ctInterval: 1,
+      rush: 50,
+      sisterActiveMode: 'every_cycle',
+      beats: [
+        { name: '拍1', actions: [{ slotIdx: 0, action: 'EX1' }] },
+        { name: '拍2', actions: [{ slotIdx: 1, action: 'EX2' }, { slotIdx: 2, action: '普攻' }] },
+      ],
+    },
+  });
+  assert.ok(steadyRes.members[1].skillAdvReceived >= 7, `Steady mode resolves ヒトリ EX1 stealth_allies pull (+7) to right-1 slot 1 (got ${steadyRes.members[1].skillAdvReceived})`);
+  assert.equal(steadyRes.members[1].totalShortenPct, 0, 'Steady Sister ルルカ【Xmas】 CT shorten does NOT leak to non-Thunder/non-Demon slot 1');
+  assert.ok(steadyRes.members[2].totalShortenPct > 0, 'Steady Sister ルルカ【Xmas】 CT shorten DOES apply to Demon slot 2');
+});

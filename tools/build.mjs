@@ -75,8 +75,9 @@ if (html.includes('@@STYLE@@') || html.includes('@@DATABASE@@') || html.includes
 }
 
 const outDist = path.join(DIST, 'index.html');
+const pkg = JSON.parse(fs.readFileSync(path.join(WEB_DIR, 'package.json'), 'utf8'));
 const isMonorepoWorkspace = fs.existsSync(path.join(ROOT_DIR, '.クルスタ_简化版.ref'));
-const outRoot = path.join(ROOT_DIR, 'クルスタ伤害计算器ver3.2.6.html');
+const outRoot = path.join(ROOT_DIR, `クルスタ伤害计算器ver${pkg.version}.html`);
 const outAndroidAssets = path.join(ROOT_DIR, 'kurusta-android', 'app', 'src', 'main', 'assets');
 fs.writeFileSync(outDist, html, 'utf8');
 if (isMonorepoWorkspace) {
