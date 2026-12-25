@@ -54,6 +54,95 @@ export function getActiveRaidRowIndices(round = 'r1', shield1Len = 10, shield2Le
   return out;
 }
 
+function buildSingleTimelineRaidRow(dbIndex, members, st, targetCt = null) {
+  if (!st) {
+    return {
+      leader: '',
+      actions: ['', '', '', '', ''],
+      sourceStep: null,
+      sourceCt: targetCt != null && targetCt >= 0 ? targetCt : null,
+    };
+  }
+  const actions = ['', '', '', '', ''];
+  if (!st.isWaitStep) {
+    for (const a of st.actions || []) {
+      const ci = a.slotIdx;
+      if (ci < 0 || ci >= 5) continue;
+      const m = members[ci];
+      if (!m || !m.valid) continue;
+      if (a.executed === '蓄力' || a.executed === '待機' || a.executed === 'Unison') {
+        actions[ci] = '';
+      } else if (a.executed === '普攻') {
+        actions[ci] = '普通攻击';
+      } else {
+        const skExec = dbIndex.skillByKey.get(`${m.cardKey}|${a.executed}`);
+        if (isExecutableRaidSkill(skExec)) {
+          actions[ci] = a.executed;
+        } else {
+          const skPlan = a.planned ? dbIndex.skillByKey.get(`${m.cardKey}|${a.planned}`) : null;
+          actions[ci] = isExecutableRaidSkill(skPlan) ? a.planned : '';
+        }
+      }
+    }
+  }
+  const leaderChar = !st.isWaitStep && st.leaderIdx != null && actions[st.leaderIdx] ? members[st.leaderIdx]?.char || '' : '';
+  const stepSubAttrs = [0, 1, 2, 3, 4].map((ci) => (Array.isArray(st.subAttrAfter) ? st.subAttrAfter[ci] || '' : ''));
+  const stepGodFlags = [0, 1, 2, 3, 4].map((ci) => {
+    const actOnSt = !st.isWaitStep ? (st.actions || []).find((x) => x.slotIdx === ci) : null;
+    if (actOnSt && typeof actOnSt.wasGodAtCast === 'boolean') return actOnSt.wasGodAtCast;
+    return Array.isArray(st.godActiveAfter) ? Boolean(st.godActiveAfter[ci]) : false;
+  });
+  return {
+    leader: leaderChar,
+    actions,
+    sourceStep: st.step,
+    sourceCt: st.totalCt,
+    stepSubAttrs,
+    stepGodFlags,
+  };
+}
+
+function evaluateSingleRaidRowCut(dbIndex, slots, raidState, row) {
+  const enemies = Math.max(1, Math.min(5, Number(raidState?.enemies) || 5));
+  const subAttrs = raidState?.subAttr || ['', '', '', '', ''];
+  const perChar = [0, 0, 0, 0, 0];
+  const favMults = [1, 1, 1, 1, 1];
+  const validActingSlots = new Set();
+  let actionCount = 0;
+
+  for (let ci = 0; ci < 5; ci++) {
+    const s = slots[ci];
+    const act = (row?.actions && row.actions[ci]) || '';
+    if (!isValidRaidAction(dbIndex, s, act)) continue;
+
+    const adv = isRaidSlotAdvantage(s, subAttrs[ci], raidState?.adv1, raidState?.adv2, row, ci);
+    const mult = adv ? 10 : 1;
+    favMults[ci] = mult;
+    validActingSlots.add(ci);
+
+    if (act === '普通攻击') {
+      perChar[ci] = 10 * mult;
+      actionCount++;
+    } else {
+      const sk = dbIndex.skillByKey.get(`${s.cardKey}|${act}`);
+      const hits = sk.range.includes('全体') ? enemies : 1;
+      const skillCut = sk.rate > 0 ? hits * 10 : 0;
+      perChar[ci] = (10 + skillCut) * mult;
+      actionCount++;
+    }
+  }
+
+  // Leader advantage determines unison +50 bonus multiplier (ONLY valid if leader has a verified executable action on this CT!)
+  let leaderMult = 1;
+  if (row?.leader) {
+    const li = slots.findIndex((s, ci) => validActingSlots.has(ci) && s.char === row.leader);
+    if (li >= 0) leaderMult = favMults[li];
+  }
+  const unisonCut = actionCount >= 2 ? 50 * leaderMult : 0;
+  const totalCut = perChar.reduce((a, b) => a + b, 0) + unisonCut;
+  return { perChar, unisonCut, totalCut, actionCount };
+}
+
 /**
  * Map a slice of an EX-Loop timeline directly into the 23-row Raid Shield table by real CT.
  * Supports configurable shield lengths (1..10 CT per shield for early-break axes) and both anchor modes:
@@ -131,48 +220,9 @@ export function buildRaidRowsFromTimeline(dbIndex, timeline, round = 'r1', ancho
     const rIdx = activeIndices[pos];
     const targetCt = windowStartCt + pos;
     const st = stepByCt.get(targetCt);
-    if (!st) {
-      rows[rIdx] = { leader: '', actions: ['', '', '', '', ''], sourceStep: null, sourceCt: targetCt >= 0 ? targetCt : null };
-      continue;
-    }
-    const actions = ['', '', '', '', ''];
-    if (!st.isWaitStep) {
-      for (const a of st.actions || []) {
-        const ci = a.slotIdx;
-        if (ci < 0 || ci >= 5) continue;
-        const m = members[ci];
-        if (!m || !m.valid) continue;
-        if (a.executed === '蓄力' || a.executed === '待機' || a.executed === 'Unison') {
-          actions[ci] = '';
-        } else if (a.executed === '普攻') {
-          actions[ci] = '普通攻击';
-        } else {
-          const skExec = dbIndex.skillByKey.get(`${m.cardKey}|${a.executed}`);
-          if (isExecutableRaidSkill(skExec)) {
-            actions[ci] = a.executed;
-          } else {
-            const skPlan = a.planned ? dbIndex.skillByKey.get(`${m.cardKey}|${a.planned}`) : null;
-            actions[ci] = isExecutableRaidSkill(skPlan) ? a.planned : '';
-          }
-        }
-      }
-    }
-    const leaderChar = !st.isWaitStep && st.leaderIdx != null && actions[st.leaderIdx] ? members[st.leaderIdx]?.char || '' : '';
-    const stepSubAttrs = [0, 1, 2, 3, 4].map((ci) => (Array.isArray(st.subAttrAfter) ? st.subAttrAfter[ci] || '' : ''));
-    const stepGodFlags = [0, 1, 2, 3, 4].map((ci) => {
-      const actOnSt = !st.isWaitStep ? (st.actions || []).find((x) => x.slotIdx === ci) : null;
-      if (actOnSt && typeof actOnSt.wasGodAtCast === 'boolean') return actOnSt.wasGodAtCast;
-      return Array.isArray(st.godActiveAfter) ? Boolean(st.godActiveAfter[ci]) : false;
-    });
-    rows[rIdx] = {
-      leader: leaderChar,
-      actions,
-      sourceStep: st.step,
-      sourceCt: st.totalCt,
-      stepSubAttrs,
-      stepGodFlags,
-    };
-    if (!st.isWaitStep && actions.some(Boolean)) mappedCount++;
+    const built = buildSingleTimelineRaidRow(dbIndex, members, st, targetCt);
+    rows[rIdx] = built;
+    if (st && !st.isWaitStep && built.actions.some(Boolean)) mappedCount++;
   }
 
   const firstTimelineCt = Number(steps[0]?.totalCt);
@@ -194,6 +244,265 @@ export function buildRaidRowsFromTimeline(dbIndex, timeline, round = 'r1', ancho
     firstTimelineCt: Number.isFinite(firstTimelineCt) ? firstTimelineCt : null,
     lastTimelineCt: Number.isFinite(lastTimelineCt) ? lastTimelineCt : null,
     mappedCount,
+  };
+}
+
+/**
+ * Resolve an EX-Loop-linked Total War Raid plan with automatic early-break transition:
+ * - As soon as a shield reaches 0 before its max CT cap (default 10CT), the very next CT transitions
+ *   directly into `盾后 1CT` (r1/r2) or `盾间 1CT` -> Shield 2 -> `盾后 1CT` (r3), leaving zero wasted post-break rows.
+ * - In `start` mode (`盾前 1CT` anchored), simulates forward CT-by-CT and cuts each shield immediately on break.
+ * - In `end` mode (`盾后 1CT` anchored), solves backwards for the exact shield lengths whose final CT breaks each shield
+ *   right before `盾间 1CT` / `盾后 1CT` (falling back to max cap if unbroken or if the preceding CT deals 0 shield cut).
+ * - Also returns `ctMarkers` (Map<totalCt, Marker>) and `stepMarkers` (Map<stepNum, Marker>) for EX-Loop table annotations.
+ */
+export function resolveRaidTimelinePlan(dbIndex, damageEval, timeline, raidState) {
+  const round = raidState?.round || 'r1';
+  const maxShield1Len = normalizeShieldLen(raidState?.shield1Len, 10);
+  const maxShield2Len = normalizeShieldLen(raidState?.shield2Len, 10);
+  const anchorMode = raidState?.anchorMode === 'start' ? 'start' : 'end';
+  const anchorStep = raidState?.anchorStep ?? '';
+  const shields = RAID_SHIELDS[round] || [6000];
+  const shield1Max = shields[0] || 0;
+  const shield2Max = shields[1] || 0;
+  const steps = timeline?.steps || [];
+  const members = timeline?.members || [];
+  const slots = damageEval?.partyMeta?.slots || [];
+
+  let effS1 = maxShield1Len;
+  let effS2 = maxShield2Len;
+  let earlyBreak1 = false;
+  let earlyBreak2 = false;
+  let exactEndBreak1 = true;
+  let exactEndBreak2 = true;
+
+  if (steps.length > 0 && slots.length > 0) {
+    const parsedAnchor = anchorStep !== '' && anchorStep != null && Number.isFinite(Number(anchorStep)) ? Number(anchorStep) : null;
+    let anchorIdx = anchorMode === 'start' ? 0 : steps.length - 1;
+    if (parsedAnchor != null) {
+      const found = steps.findIndex((s) => s.step === parsedAnchor);
+      if (found >= 0) anchorIdx = found;
+    }
+    const anchorCt = Number(steps[anchorIdx]?.totalCt);
+
+    if (Number.isFinite(anchorCt)) {
+      const stepByCt = new Map();
+      const scanStart = anchorMode === 'start' ? anchorIdx : 0;
+      const scanEnd = anchorMode === 'start' ? steps.length - 1 : anchorIdx;
+      for (let i = scanStart; i <= scanEnd; i++) {
+        const st = steps[i];
+        const ct = Number(st?.totalCt);
+        if (!Number.isFinite(ct)) continue;
+        const prev = stepByCt.get(ct);
+        if (!prev || prev.isWaitStep || !st.isWaitStep) {
+          stepByCt.set(ct, st);
+        }
+      }
+
+      const cutCache = new Map();
+      const getCutAtCt = (ct) => {
+        if (cutCache.has(ct)) return cutCache.get(ct);
+        const st = stepByCt.get(ct);
+        if (!st || st.isWaitStep) {
+          cutCache.set(ct, 0);
+          return 0;
+        }
+        const row = buildSingleTimelineRaidRow(dbIndex, members, st, ct);
+        const cut = evaluateSingleRaidRowCut(dbIndex, slots, raidState, row).totalCut;
+        cutCache.set(ct, cut);
+        return cut;
+      };
+
+      if (anchorMode === 'start') {
+        let curCt = anchorCt + 1;
+        let rem1 = shield1Max;
+        for (let k = 1; k <= maxShield1Len; k++) {
+          rem1 = Math.max(0, rem1 - getCutAtCt(curCt));
+          curCt++;
+          if (shield1Max > 0 && rem1 === 0) {
+            effS1 = k;
+            earlyBreak1 = k < maxShield1Len;
+            break;
+          }
+        }
+        // Skip 盾后 1CT (r1/r2) or 盾间 1CT (r3)
+        curCt++;
+        if (round === 'r3') {
+          let rem2 = shield2Max;
+          for (let k = 1; k <= maxShield2Len; k++) {
+            rem2 = Math.max(0, rem2 - getCutAtCt(curCt));
+            curCt++;
+            if (shield2Max > 0 && rem2 === 0) {
+              effS2 = k;
+              earlyBreak2 = k < maxShield2Len;
+              break;
+            }
+          }
+        }
+      } else {
+        const solveBackwardShieldLen = (endCt, maxLen, shieldMax) => {
+          if (shieldMax <= 0) return { len: maxLen, exactBreak: true, earlyBreak: false };
+          for (let L = 1; L <= maxLen; L++) {
+            const startCt = endCt - L + 1;
+            let rem = shieldMax;
+            let brokeAt = null;
+            for (let k = 1; k <= L; k++) {
+              rem = Math.max(0, rem - getCutAtCt(startCt + k - 1));
+              if (rem === 0 && brokeAt === null) {
+                brokeAt = k;
+                break;
+              }
+            }
+            if (brokeAt === L) {
+              return { len: L, exactBreak: true, earlyBreak: L < maxLen };
+            }
+          }
+          return { len: maxLen, exactBreak: false, earlyBreak: false };
+        };
+
+        if (round === 'r3') {
+          const s2 = solveBackwardShieldLen(anchorCt - 1, maxShield2Len, shield2Max);
+          effS2 = s2.len;
+          earlyBreak2 = s2.earlyBreak;
+          exactEndBreak2 = s2.exactBreak;
+          const midCt = anchorCt - effS2 - 1;
+          const s1 = solveBackwardShieldLen(midCt - 1, maxShield1Len, shield1Max);
+          effS1 = s1.len;
+          earlyBreak1 = s1.earlyBreak;
+          exactEndBreak1 = s1.exactBreak;
+        } else {
+          const s1 = solveBackwardShieldLen(anchorCt - 1, maxShield1Len, shield1Max);
+          effS1 = s1.len;
+          earlyBreak1 = s1.earlyBreak;
+          exactEndBreak1 = s1.exactBreak;
+        }
+      }
+    }
+  }
+
+  const mapped = buildRaidRowsFromTimeline(dbIndex, timeline, round, anchorStep, {
+    shield1Len: effS1,
+    shield2Len: effS2,
+    anchorMode,
+  });
+  const safeDamageEval = damageEval?.partyMeta?.slots ? damageEval : { partyMeta: { slots: [] } };
+  const evaluation = evaluateRaid(dbIndex, safeDamageEval, {
+    ...raidState,
+    shield1Len: effS1,
+    shield2Len: effS2,
+    rows: mapped.rows,
+  });
+
+  const ctMarkers = new Map();
+  const stepMarkers = new Map();
+  const roundLabel = round.toUpperCase();
+  const isR3 = round === 'r3';
+
+  for (const r of evaluation.rows) {
+    if (!r.active) continue;
+    const rowData = mapped.rows[r.index];
+    const ct = rowData?.sourceCt;
+    const stepNum = rowData?.sourceStep;
+    if (ct == null && stepNum == null) continue;
+
+    let kind = 'pre';
+    let tagClass = 'plan';
+    let shortTag = '盾前';
+    let title = `总力战 ${roundLabel} · 盾前 1CT（下一 CT 进入${isR3 ? '一盾' : '护盾'}削盾）`;
+
+    if (r.index === 0) {
+      kind = 'pre';
+      tagClass = 'plan';
+      shortTag = '盾前';
+      title = `总力战 ${roundLabel} · 盾前 1CT（下一 CT 进入${isR3 ? '一盾' : '护盾'}削盾）`;
+    } else if (r.index >= 1 && r.index <= 10) {
+      const remLabel = 11 - r.index;
+      kind = 'shield1';
+      if (r.brokeHere) {
+        tagClass = 'break';
+        shortTag = isR3 ? `1盾破` : `破盾`;
+        const how = r.unisonBreak ? `合击破盾（合击前余 ${r.beforeUnison}）` : '普攻或技能破盾';
+        title = `总力战 ${roundLabel} · ${isR3 ? '一盾' : '护盾'} 第 ${r.shieldStep}/${effS1} CT（原剩余 ${remLabel}CT）本步削盾 ${r.cut} → ${how}，下一 CT 直接转入${isR3 ? '盾间 1CT' : '盾后 1CT'}`;
+      } else if (r.afterBreak) {
+        tagClass = 'after';
+        shortTag = isR3 ? `1盾已破` : `已破`;
+        title = `总力战 ${roundLabel} · ${isR3 ? '一盾' : '护盾'}已破`;
+      } else {
+        tagClass = 's1';
+        shortTag = isR3 ? `1盾${remLabel}` : `盾${remLabel}`;
+        title = `总力战 ${roundLabel} · ${isR3 ? '一盾' : '护盾'} 第 ${r.shieldStep}/${effS1} CT（剩余 ${remLabel}CT）本步削盾 ${r.cut}，盾值余 ${r.remaining}`;
+      }
+    } else if (r.index === 11) {
+      if (isR3) {
+        kind = 'mid';
+        tagClass = 'plan';
+        shortTag = '盾间';
+        title = `总力战 ${roundLabel} · 盾间 1CT（一盾已结束，下一 CT 进入二盾削盾）`;
+      } else {
+        kind = 'post';
+        tagClass = 'post';
+        shortTag = '盾后';
+        title = `总力战 ${roundLabel} · 盾后 1CT（破盾后爆发窗口）`;
+      }
+    } else if (r.index >= 12 && r.index <= 21) {
+      const remLabel = 22 - r.index;
+      kind = 'shield2';
+      if (r.brokeHere) {
+        tagClass = 'break';
+        shortTag = '2盾破';
+        const how = r.unisonBreak ? `合击破盾（合击前余 ${r.beforeUnison}）` : '普攻或技能破盾';
+        title = `总力战 ${roundLabel} · 二盾 第 ${r.shieldStep}/${effS2} CT（原剩余 ${remLabel}CT）本步削盾 ${r.cut} → ${how}，下一 CT 直接转入盾后 1CT`;
+      } else if (r.afterBreak) {
+        tagClass = 'after';
+        shortTag = '2盾已破';
+        title = `总力战 ${roundLabel} · 二盾已破`;
+      } else {
+        tagClass = 's2';
+        shortTag = `2盾${remLabel}`;
+        title = `总力战 ${roundLabel} · 二盾 第 ${r.shieldStep}/${effS2} CT（剩余 ${remLabel}CT）本步削盾 ${r.cut}，盾值余 ${r.remaining}`;
+      }
+    } else if (r.index === 22) {
+      kind = 'post';
+      tagClass = 'post';
+      shortTag = '盾后';
+      title = `总力战 ${roundLabel} · 盾后 1CT（二盾破盾后爆发窗口）`;
+    }
+
+    const marker = {
+      rowIndex: r.index,
+      round,
+      kind,
+      tagClass,
+      shortTag,
+      title,
+      phase: r.phase,
+      shieldStep: r.shieldStep,
+      shieldTotal: r.phase === 2 ? effS2 : effS1,
+      brokeHere: r.brokeHere,
+      unisonBreak: Boolean(r.unisonBreak),
+      afterBreak: r.afterBreak,
+      cut: r.cut,
+      remaining: r.remaining,
+      sourceCt: ct,
+      sourceStep: stepNum,
+    };
+    if (ct != null) ctMarkers.set(ct, marker);
+    if (stepNum != null) stepMarkers.set(stepNum, marker);
+  }
+
+  return {
+    mapped,
+    evaluation,
+    effectiveShield1Len: effS1,
+    effectiveShield2Len: effS2,
+    maxShield1Len,
+    maxShield2Len,
+    earlyBreak1,
+    earlyBreak2,
+    exactEndBreak1,
+    exactEndBreak2,
+    ctMarkers,
+    stepMarkers,
   };
 }
 
@@ -254,7 +563,10 @@ export function applyBulkRaidLeader({ choice, slots, raidState, exTimelineState,
     return { updatedCount: 0, eligibleCount: 0 };
   }
 
-  const activeIndices = getActiveRaidRowIndices(round, raidState.shield1Len, raidState.shield2Len);
+  const activeIndices =
+    linkEx && Array.isArray(mapped.activeIndices)
+      ? mapped.activeIndices
+      : getActiveRaidRowIndices(round, raidState.shield1Len, raidState.shield2Len);
   for (const idx of activeIndices) {
     const row = effectiveRows[idx];
     const acting = getRowActingSlotIndices(row, slots, dbIndex);
@@ -359,41 +671,7 @@ export function evaluateRaid(dbIndex, damageEval, raidState) {
       continue;
     }
 
-    const perChar = [0, 0, 0, 0, 0];
-    const favMults = [1, 1, 1, 1, 1];
-    const validActingSlots = new Set();
-    let actionCount = 0;
-
-    for (let ci = 0; ci < 5; ci++) {
-      const s = slots[ci];
-      const act = (row.actions && row.actions[ci]) || '';
-      if (!isValidRaidAction(dbIndex, s, act)) continue;
-
-      const adv = isRaidSlotAdvantage(s, subAttrs[ci], raidState.adv1, raidState.adv2, row, ci);
-      const mult = adv ? 10 : 1;
-      favMults[ci] = mult;
-      validActingSlots.add(ci);
-
-      if (act === '普通攻击') {
-        perChar[ci] = 10 * mult;
-        actionCount++;
-      } else {
-        const sk = dbIndex.skillByKey.get(`${s.cardKey}|${act}`);
-        const hits = sk.range.includes('全体') ? enemies : 1;
-        const skillCut = sk.rate > 0 ? hits * 10 : 0;
-        perChar[ci] = (10 + skillCut) * mult;
-        actionCount++;
-      }
-    }
-
-    // Leader advantage determines unison +50 bonus multiplier (ONLY valid if leader has a verified executable action on this CT!)
-    let leaderMult = 1;
-    if (row.leader) {
-      const li = slots.findIndex((s, ci) => validActingSlots.has(ci) && s.char === row.leader);
-      if (li >= 0) leaderMult = favMults[li];
-    }
-    const unisonCut = actionCount >= 2 ? 50 * leaderMult : 0;
-    const totalCut = perChar.reduce((a, b) => a + b, 0) + unisonCut;
+    const { perChar, unisonCut, totalCut, actionCount } = evaluateSingleRaidRowCut(dbIndex, slots, raidState, row);
     const beforeUnison = (isShield1 ? rem1 : rem2) - (totalCut - unisonCut);
 
     let remaining = 0;

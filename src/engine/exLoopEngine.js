@@ -302,9 +302,16 @@ export function memberMatchesCondition(member, cond) {
 export function resolveLoopTargets(targetSpec, casterIdx, members, positions, activeIndices = [], extraCtx = null) {
   const validIndices = members.map((m, i) => (m && m.valid ? i : -1)).filter((i) => i >= 0);
   if (!targetSpec || validIndices.length === 0) return [];
-  const { scope, filter = [], lanes = 1, rank = 1 } = targetSpec;
+  const { scope, filter = [], lanes = 1, rank = 1, includeSelfSubAttr = false } = targetSpec;
+  const effFilter = [...filter];
+  if (includeSelfSubAttr) {
+    const casterSub = members[casterIdx]?.subAttr;
+    if (casterSub && ATTRIBUTES.includes(casterSub) && !effFilter.includes(casterSub)) {
+      effFilter.push(casterSub);
+    }
+  }
 
-  const byFilter = (list) => list.filter((i) => memberMatchesFilter(members[i], filter));
+  const byFilter = (list) => list.filter((i) => memberMatchesFilter(members[i], effFilter));
 
   switch (scope) {
     case 'self':
@@ -387,6 +394,13 @@ export function resolveLoopTargets(targetSpec, casterIdx, members, positions, ac
       const sorted = [...src].sort(
         (a, b) => (members[a]?.tierStats?.atk || 0) - (members[b]?.tierStats?.atk || 0) || a - b
       );
+      return [sorted[0]];
+    }
+    case 'highest_atk': {
+      const src = byFilter(validIndices);
+      if (src.length === 0) return [];
+      const getAtk = (idx) => Number(members[idx]?.baseAtk || members[idx]?.tierStats?.atk || 0);
+      const sorted = [...src].sort((a, b) => getAtk(b) - getAtk(a) || a - b);
       return [sorted[0]];
     }
     case 'has_unique_gauge': {
@@ -1267,7 +1281,7 @@ export function parseUniqueStateSpec(card) {
     const once = awake.includes('行動終了1回まで');
     const selfOnly = awake.includes('自身の通常攻撃・EXスキルによるラッシュ増加数が倍');
     const includeSelfSubAttr = awake.includes('自身に付与されたサブ属性と同じ属性');
-    const mF = awake.match(/移行直後、([^の]+)の味方の/);
+    const mF = awake.match(/移行直後、([^\n。]+?)の味方[のに]/);
     const filter = selfOnly ? [] : extractConditionTags(mF ? mF[1] : '');
     const rdMaxProcs = bonusEffectMaxProcs > 0 ? bonusEffectMaxProcs : once ? 3 : 0;
     onEnterEffects.push({
@@ -3255,6 +3269,27 @@ export function analyzeSteadyLoop(dbIndex, team, loopConfig, damageEval = null, 
   let cycleSisterChargePts = 0;
 
   const validIndices = members.map((m, i) => (m.valid ? i : -1)).filter((i) => i >= 0);
+  // Pre-apply steady-cycle EX sub-attribute grants (e.g. リィベル|書を照らす光 EX1 3x same-main-attr demon -> self subAttr)
+  // so steady CT/notes-advance target resolution (includeSelfSubAttr) matches live timeline behavior.
+  for (const b of beats) {
+    for (const a of b.actions || []) {
+      const m = members[a.slotIdx];
+      if (!m?.valid || a.action === '普攻' || a.action === '蓄力' || a.action === 'Unison') continue;
+      const sk = dbIndex.skillByKey.get(`${m.cardKey}|${a.action}`);
+      if (!sk) continue;
+      const subGrants = parseSubAttrGrants(sk);
+      if (subGrants.length > 0) {
+        const subTargets = resolveSubAttrGrantTargets(subGrants, a.slotIdx, members, true);
+        for (const stg of subTargets) {
+          if (stg.slotIdx >= 0 && stg.slotIdx < 5 && ATTRIBUTES.includes(stg.attr) && !members[stg.slotIdx].subAttr) {
+            members[stg.slotIdx].subAttr = stg.attr;
+          }
+        }
+      } else if (sk.subAttrSelf && ATTRIBUTES.includes(sk.subAttrSelf) && !members[a.slotIdx].subAttr) {
+        members[a.slotIdx].subAttr = sk.subAttrSelf;
+      }
+    }
+  }
   const distinctMainAttrs = new Set(validIndices.map((i) => members[i].attribute).filter(Boolean)).size;
   const baseAttrSet = new Set();
   for (const i of validIndices) {
@@ -3530,12 +3565,21 @@ export function analyzeSteadyLoop(dbIndex, team, loopConfig, damageEval = null, 
       };
       for (const cm of sk.loop.ctMods) {
         if (cm.gate && !evalLoopClauseGate(cm.gate, steadyGateCtx)) continue;
-        const effPct = cm.perDistinctMainAttr ? cm.perDistinctMainAttr * distinctMainAttrs : cm.pct;
-        if (!effPct) continue;
+        const basePct = cm.perDistinctMainAttr ? cm.perDistinctMainAttr * distinctMainAttrs : cm.pct;
+        if (!basePct && !cm.condBonus) continue;
         const tgts = resolveLoopTargets(cm.target, act.slotIdx, members, dummyPos, activeIndices);
         const effDur = cm.exDurationBonus ? Math.max(cm.durationCt || cycleCt, cm.exDurationBonus.durationCt) : cm.durationCt || cycleCt;
         const stacks = cm.once ? 1 : Math.max(1, Math.min(5, Math.floor(effDur / Math.max(1, cycleCt))));
         for (const ti of tgts) {
+          let effPct = basePct;
+          if (cm.condBonus) {
+            const cb = cm.condBonus;
+            const isAdditive = Boolean(cb.additive) || String(cb.raw || '').includes('さらに');
+            if (cb.filter && cb.filter.length > 0 && memberMatchesFilter(members[ti], cb.filter)) {
+              effPct = isAdditive ? Math.round((basePct + cb.pct) * 1000) / 1000 : cb.pct;
+            }
+          }
+          if (!effPct) continue;
           if (cm.mode === 'shorten') autoCtShorten[ti] += effPct * stacks;
           else autoCtDelay[ti] += effPct * stacks;
         }
@@ -7165,7 +7209,8 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
                     } else if (cb.onCharged && skillWasCharged) {
                       effPct = cb.pct;
                     } else if (cb.filter && cb.filter.length > 0 && memberMatchesFilter(members[ti], cb.filter)) {
-                      effPct = cb.pct;
+                      const isAdditive = Boolean(cb.additive) || String(cb.raw || '').includes('さらに');
+                      effPct = isAdditive ? Math.round((basePct + cb.pct) * 1000) / 1000 : cb.pct;
                     } else if (cb.minDistinctProf != null && distinctProfsNow >= cb.minDistinctProf) {
                       effPct = cb.pct;
                     } else if (m.face === '雨のち新春晴れ' && executed.startsWith('EX1') && String(cb.raw || '').includes('新春晴餅')) {

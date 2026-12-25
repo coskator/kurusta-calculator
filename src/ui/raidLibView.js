@@ -1,8 +1,8 @@
 // Raid Shield View + Raid Score View + Card/Skill/Sister Library & Help/Backup/Changelog View
-import { ACC_ATTR_COUNT_CARDS, APP_VERSION, ATTACK_TYPES, ATTRIBUTES, BELONGINGS, DATA_DATE, GROWTH_TIER_KEYS, PROFESSIONS, RACES, formatAccessoryStatTags, getEffectiveStar, getStarAbilitySpec, resolveCardStarAbility, resolveCardTierStats } from '../engine/constants.js';
+import { ACC_ATTR_COUNT_CARDS, APP_AUTHOR, APP_AUTHOR_HANDLE, APP_VERSION, ATTACK_TYPES, ATTRIBUTES, BELONGINGS, DATA_DATE, GROWTH_TIER_KEYS, PROFESSIONS, RACES, formatAccessoryStatTags, getEffectiveStar, getStarAbilitySpec, resolveCardStarAbility, resolveCardTierStats } from '../engine/constants.js';
 import { CHANGELOG_ENTRIES, CHANGELOG_KINDS } from '../changelog.js';
 import { parseSubAttrGrants, resolveSkillHealSpec } from '../engine/damageEngine.js';
-import { buildRaidRowsFromTimeline, evaluateRaid, evaluateRaidScore, getExecutableRaidActionsForCard, getRowActingSlotIndices, isRaidSlotAdvantage, normalizeShieldLen } from '../engine/raidEngine.js';
+import { evaluateRaid, evaluateRaidScore, getExecutableRaidActionsForCard, getRowActingSlotIndices, isRaidSlotAdvantage, normalizeShieldLen, resolveRaidTimelinePlan } from '../engine/raidEngine.js';
 import { parseSisterLoopSpec, simulateTimeline } from '../engine/exLoopEngine.js';
 
 function esc(s) {
@@ -19,15 +19,20 @@ export function renderRaidPage(ctx) {
   const raid = state.raid;
   const team = state.teams[state.activeTeamIndex] || state.teams[0];
   const linkEx = Boolean(raid.linkExLoop);
-  const shield1Len = normalizeShieldLen(raid.shield1Len, 10);
-  const shield2Len = normalizeShieldLen(raid.shield2Len, 10);
+  const maxShield1Len = normalizeShieldLen(raid.shield1Len, 10);
+  const maxShield2Len = normalizeShieldLen(raid.shield2Len, 10);
   const anchorMode = raid.anchorMode === 'start' ? 'start' : 'end';
   const timeline = linkEx ? (timelineForDamage || simulateTimeline(dbIndex, team, state.exLoop, baseDamageEval || damageEval, raid)) : null;
-  const mapped = linkEx
-    ? buildRaidRowsFromTimeline(dbIndex, timeline, raid.round, raid.anchorStep, { shield1Len, shield2Len, anchorMode })
-    : null;
+  const linkedPlan = linkEx ? resolveRaidTimelinePlan(dbIndex, damageEval, timeline, raid) : null;
+  const mapped = linkedPlan ? linkedPlan.mapped : null;
   const effectiveRows = linkEx ? mapped.rows : raid.rows;
-  const res = evaluateRaid(dbIndex, damageEval, { ...raid, shield1Len, shield2Len, rows: effectiveRows });
+  const res = linkedPlan
+    ? linkedPlan.evaluation
+    : evaluateRaid(dbIndex, damageEval, { ...raid, shield1Len: maxShield1Len, shield2Len: maxShield2Len, rows: effectiveRows });
+  const shield1Len = linkedPlan ? linkedPlan.effectiveShield1Len : res.break1UsedCt != null ? Math.min(maxShield1Len, res.break1UsedCt) : maxShield1Len;
+  const shield2Len = linkedPlan ? linkedPlan.effectiveShield2Len : res.break2UsedCt != null ? Math.min(maxShield2Len, res.break2UsedCt) : maxShield2Len;
+  const earlyBreak1 = res.break1UsedCt != null && res.break1UsedCt < maxShield1Len;
+  const earlyBreak2 = raid.round === 'r3' && res.break2UsedCt != null && res.break2UsedCt < maxShield2Len;
   const slots = damageEval.partyMeta.slots;
   const advChoices = ['', ...ATTRIBUTES, ...RACES];
 
@@ -35,16 +40,18 @@ export function renderRaidPage(ctx) {
   const pct2 = res.shield2Max > 0 ? Math.min(100, Math.round((res.shield2Cut / res.shield2Max) * 100)) : 0;
 
   const CIRCLED = ['①', '②', '③', '④', '⑤'];
-  const neededSteps = res.windowLen;
+  const neededSteps = linkEx ? res.windowLen : raid.round === 'r3' ? 3 + shield1Len + shield2Len : 2 + shield1Len;
   const tlStepCount = timeline?.steps?.length || 0;
   const shieldLenOpts = (curLen) =>
     [10, 9, 8, 7, 6, 5, 4, 3, 2, 1]
       .map((n) => `<option value="${n}" ${n === curLen ? 'selected' : ''}>${n} CT${n === 10 ? ' (满盾)' : ''}</option>`)
       .join('');
+  const s1Desc = `${shield1Len}盾${earlyBreak1 ? '(提前破)' : ''}`;
+  const s2Desc = `${shield2Len}盾${earlyBreak2 ? '(提前破)' : ''}`;
   const windowBreakdown =
     raid.round === 'r3'
-      ? `盾前1+${shield1Len}盾+盾间1+${shield2Len}盾+盾后1`
-      : `盾前1+${shield1Len}盾+盾后1`;
+      ? `盾前1+${s1Desc}+盾间1+${s2Desc}+盾后1`
+      : `盾前1+${s1Desc}+盾后1`;
   const coverageWarn =
     linkEx && mapped && mapped.anchorCt != null
       ? anchorMode === 'end' && mapped.windowStartCt < (mapped.firstTimelineCt ?? 1)
@@ -66,7 +73,7 @@ export function renderRaidPage(ctx) {
   ].join('');
 
   const rowsHtml = res.rows
-    .filter((r) => r.active)
+    .filter((r) => r.active && (linkEx || !r.afterBreak))
     .map((r) => {
       const rowData = effectiveRows[r.index] || { leader: '', actions: ['', '', '', '', ''] };
       const actingSlots = getRowActingSlotIndices(rowData, slots, dbIndex);
@@ -167,10 +174,10 @@ export function renderRaidPage(ctx) {
     .join('');
 
   return `
-    <div class="page-header">
+      <div class="page-header">
       <div>
         <h1 class="page-title">🛡️ 总力战削盾排轴</h1>
-        <p class="page-desc">完整护盾为 10CT，支持按提前破盾自定义削盾轴长（1~10CT），并可实时引用 EX 循环排轴或拷贝为手动编辑（按阵容独立保存）</p>
+        <p class="page-desc">护盾最长 10CT，提前破盾时自动直接转入盾间 / 盾后 1CT（无需打满 10CT），并实时在 EX 循环时间轴中标注盾内 CT</p>
       </div>
       <div class="toolbar">
         <label>阵容: <select id="sel-active-team" class="sel-sm">${teamOptions}</select></label>
@@ -200,15 +207,15 @@ export function renderRaidPage(ctx) {
             <input type="checkbox" data-raid-bool="linkExLoop" ${linkEx ? 'checked' : ''}>
             🔗 实时引用 EX 循环排轴
           </label>
-          <label title="每面护盾完整为 10CT；提前破盾时可在此调短实际削盾轴长（1~10CT）">
-            ${raid.round === 'r3' ? '一盾轴长' : '削盾轴长'}:
-            <select class="sel-sm" id="sel-raid-shield1-len" data-raid-len="shield1Len">${shieldLenOpts(shield1Len)}</select>
+          <label title="每面护盾最长为 10CT；提前破盾会自动立即转入盾间/盾后 1CT，也可调低上限用于测算限 CT 破盾">
+            ${raid.round === 'r3' ? '一盾上限' : '盾长上限'}:
+            <select class="sel-sm" id="sel-raid-shield1-len" data-raid-len="shield1Len">${shieldLenOpts(maxShield1Len)}</select>
           </label>
           ${
             raid.round === 'r3'
-              ? `<label title="r3 第二面护盾的实际削盾轴长（1~10CT，提前破盾可调短）">
-                  二盾轴长:
-                  <select class="sel-sm" id="sel-raid-shield2-len" data-raid-len="shield2Len">${shieldLenOpts(shield2Len)}</select>
+              ? `<label title="r3 第二面护盾最长为 10CT；提前破盾会自动立即转入盾后 1CT">
+                  二盾上限:
+                  <select class="sel-sm" id="sel-raid-shield2-len" data-raid-len="shield2Len">${shieldLenOpts(maxShield2Len)}</select>
                 </label>`
               : ''
           }
@@ -251,14 +258,14 @@ export function renderRaidPage(ctx) {
 
     <div class="kpi-grid">
       <div class="kpi-box ${res.shield1Rem === 0 ? 'green' : 'accent'}">
-        <div class="kpi-label">第一护盾 (${fmtNum(res.shield1Max)} · ${shield1Len}CT轴)</div>
+        <div class="kpi-label">第一护盾 (${fmtNum(res.shield1Max)} · ${earlyBreak1 ? `提前 ${shield1Len}CT 破盾` : `${shield1Len}CT轴`})</div>
         <div class="kpi-val">${fmtNum(res.shield1Cut)} / ${fmtNum(res.shield1Max)}</div>
         <div class="prog-track" style="margin:6px 0"><div class="prog-fill" style="width:${pct1}%"></div></div>
         <div class="kpi-sub" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-          <span>剩余 ${fmtNum(res.shield1Rem)} · ${res.firstBreak1 != null ? `第 ${res.break1UsedCt} CT ${res.rows[res.break1UsedCt].unisonBreak ? '合击破盾' : '普攻或技能破盾'}（剩余 ${res.firstBreak1} CT）` : `尚未破盾（已排 ${shield1Len}CT）`}</span>
+          <span>剩余 ${fmtNum(res.shield1Rem)} · ${res.firstBreak1 != null ? `第 ${res.break1UsedCt} CT ${res.rows[res.break1UsedCt].unisonBreak ? '合击破盾' : '普攻或技能破盾'}（原剩余 ${res.firstBreak1} CT）` : `尚未破盾（已排 ${shield1Len}CT）`}</span>
           ${
-            res.break1UsedCt != null && res.break1UsedCt < shield1Len
-              ? `<button class="btn btn-xs btn-gold" data-raid-fit-shield="1" data-len="${res.break1UsedCt}" title="将一盾轴长缩短为当前实际破盾所需的 ${res.break1UsedCt}CT">✂️ 设一盾为 ${res.break1UsedCt}CT</button>`
+            earlyBreak1
+              ? `<span class="badge badge-green" style="font-size:10.5px;padding:1px 6px">已自动直转${raid.round === 'r3' ? '盾间1CT' : '盾后1CT'}</span>`
               : ''
           }
         </div>
@@ -266,14 +273,14 @@ export function renderRaidPage(ctx) {
       ${
         raid.round === 'r3'
           ? `<div class="kpi-box ${res.shield2Rem === 0 ? 'green' : 'gold'}">
-              <div class="kpi-label">第二护盾 r3 (${fmtNum(res.shield2Max)} · ${shield2Len}CT轴)</div>
+              <div class="kpi-label">第二护盾 r3 (${fmtNum(res.shield2Max)} · ${earlyBreak2 ? `提前 ${shield2Len}CT 破盾` : `${shield2Len}CT轴`})</div>
               <div class="kpi-val">${fmtNum(res.shield2Cut)} / ${fmtNum(res.shield2Max)}</div>
               <div class="prog-track" style="margin:6px 0"><div class="prog-fill" style="width:${pct2}%"></div></div>
               <div class="kpi-sub" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap">
-                <span>剩余 ${fmtNum(res.shield2Rem)} · ${res.firstBreak2 != null ? `第 ${res.break2UsedCt} CT ${res.rows[11 + res.break2UsedCt].unisonBreak ? '合击破盾' : '普攻或技能破盾'}（二盾剩余 ${res.firstBreak2} CT）` : `尚未破盾（已排 ${shield2Len}CT）`}</span>
+                <span>剩余 ${fmtNum(res.shield2Rem)} · ${res.firstBreak2 != null ? `第 ${res.break2UsedCt} CT ${res.rows[11 + res.break2UsedCt].unisonBreak ? '合击破盾' : '普攻或技能破盾'}（原剩余 ${res.firstBreak2} CT）` : `尚未破盾（已排 ${shield2Len}CT）`}</span>
                 ${
-                  res.break2UsedCt != null && res.break2UsedCt < shield2Len
-                    ? `<button class="btn btn-xs btn-gold" data-raid-fit-shield="2" data-len="${res.break2UsedCt}" title="将二盾轴长缩短为当前实际破盾所需的 ${res.break2UsedCt}CT">✂️ 设二盾为 ${res.break2UsedCt}CT</button>`
+                  earlyBreak2
+                    ? `<span class="badge badge-green" style="font-size:10.5px;padding:1px 6px">已自动直转盾后1CT</span>`
                     : ''
                 }
               </div>
@@ -1049,6 +1056,7 @@ export function renderLibraryPage(ctx) {
         <div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
             <h2 class="card-title" style="font-size:17px">📖 クルスタ伤害计算器 v${esc(APP_VERSION)} 使用手册</h2>
+            <span class="badge badge-purple">作者：${esc(APP_AUTHOR)} (${esc(APP_AUTHOR_HANDLE)})</span>
             <span class="badge badge-blue">单文件离线</span>
             <span class="badge badge-green">5 阵容独立工作区</span>
             <span class="badge badge-gold">星级专属能力联动 · 对拍 Excel 2.1.5</span>
@@ -1248,6 +1256,7 @@ export function renderLibraryPage(ctx) {
         <div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <strong style="font-size:15px">📝 版本更新日志</strong>
+            <span class="badge badge-purple">作者 / 维护：${esc(APP_AUTHOR)} (${esc(APP_AUTHOR_HANDLE)})</span>
             <span class="badge badge-blue">当前 v${esc(APP_VERSION)}</span>
             <span class="badge badge-gold">数据基准 ${esc(DATA_DATE)}</span>
             <span class="badge">收录 ${CHANGELOG_ENTRIES.length} 个版本 · ${totalItems} 条变更</span>

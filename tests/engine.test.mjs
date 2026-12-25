@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { ACC_ATTR_COUNT_CARDS, DEFAULT_ARMOR_STATS, DEFAULT_WEAPON_STATS, STAR_UNIQUE_ABILITIES, computePreBattleStats, countAccessoryAttrBonus, evalSisterBaseAtkForSlot, formatSisterBaseAtkBadge, getAvailableNormalEnchants, getDefaultEnchantsForProfession, getOverEnchantsForProfession, parseSisterBaseAtkSpec, resolveCardStarAbility, resolveCardTierStats, resolveMemberEnchants, resolveMemberEquipment } from '../src/engine/constants.js';
 import { buildDbIndex, calcAutoRaidMechCut, calcHitMask, evaluateDamage, evaluateTimelineDamage, isKnownAttackRange, isSlotRaidAdvantage, parseSubAttrGrants, resolveEffectDurationMeta, resolveSkillHealSpec, resolveSubAttrGrantTargets } from '../src/engine/damageEngine.js';
-import { applyBulkRaidLeader, buildRaidRowsFromTimeline, evaluateRaid, evaluateRaidScore, getActiveRaidRowIndices, getExecutableRaidActionsForCard, getRowActingSlotIndices } from '../src/engine/raidEngine.js';
+import { applyBulkRaidLeader, buildRaidRowsFromTimeline, evaluateRaid, evaluateRaidScore, getActiveRaidRowIndices, getExecutableRaidActionsForCard, getRowActingSlotIndices, resolveRaidTimelinePlan } from '../src/engine/raidEngine.js';
 import { createDefaultState, createEmptyNormalEnchants, createEmptyTeam, detectEnemyCountConflicts, exportBackupJson, hydrateMemberEnchantsFromCard, importBackupJson, moveTeamSlot, reconcileLegacyExtraHitsNotice, reconcileSyncedSkillRecordsWithTeam, resetActiveTeamWorkspace, resetAllCardEnchantsToDefault, resetCardEnchantsToDefault, resolveEnemyCountConflicts, setCardEnchants, switchActiveTeam, syncAllTeamsCardEnchants, upgradeLegacyCardEnchants, validateV3StateStructure } from '../src/state.js';
 import {
   SISTER_CHARGE_EX,
@@ -10296,4 +10296,264 @@ test('v3.2.3 Sister ヴィーナス【Xmas】 (passive + unison_arrive crit dmg 
   assert.equal(emptyTl.summary.totalSteps, 0);
   assert.equal(emptyTl.summary.finalRush, 0);
   assert.equal(emptyTl.summary.finalStarCrystalEx, 0);
+});
+
+test('v3.2.6 full skill & unique-ability audit fixes (Light Libelle subAttr pull/CT/OverRush/rushDouble, enemy CT delays, additive CT shorten & highest_atk, counter-only pulls)', () => {
+  // 1. Light Libelle (リィベル|書を照らす光) EX1 pulls BOTH 光 allies AND same-subAttr allies (3x 闇 魔族 -> self 闇 subAttr)
+  {
+    const s = createDefaultState();
+    const darkDemons = db.cards.filter((c) => !c.isSister && c.attribute === '闇' && String(c.race).includes('魔族')).slice(0, 3);
+    assert.equal(darkDemons.length, 3);
+    s.teams[0].members[0] = { char: 'リィベル', face: '書を照らす光', tier: 'C3', atk: 5000, hp: 20000 }; // 光/魔族
+    s.teams[0].members[1] = { char: 'ヴィーナス', face: 'ハローフィクサー', tier: 'C3', atk: 5000, hp: 20000 }; // 光/人間
+    darkDemons.forEach((c, idx) => {
+      s.teams[0].members[2 + idx] = { char: c.name, face: c.title, tier: 'C3', atk: 5000, hp: 20000 }; // 闇/魔族
+    });
+    s.exLoop.timeline.steps = 3;
+    s.exLoop.timeline.initExOverride = 300;
+    s.exLoop.timeline.initPositions = [1, 10, 10, 10, 10];
+    s.exLoop.timeline.defaultActions = ['EX1', '普攻', '普攻', '普攻', '普攻'];
+    const tl = simulateTimeline(dbIndex, s.teams[0], s.exLoop, evaluateDamage(dbIndex, s), s.raid);
+    const st0 = tl.steps[0];
+    assert.equal(st0.subAttrAfter[0], '闇', 'Light Libelle EX1 grants self 闇 subAttr with 3x 闇 魔族');
+    assert.deepEqual(st0.posAfter.slice(1), [4, 4, 4, 4], 'Light Libelle EX1 pulls BOTH 光 (slot 1) AND 闇 subAttr-matched (slots 2..4) allies by 5');
+
+    // Light Libelle 竜灯状態 enter_rush_double filter must include 光 AND includeSelfSubAttr=true
+    const libCard = dbIndex.cardByKey.get('リィベル|書を照らす光');
+    const libSpec = parseUniqueStateSpec(libCard, db.skills.filter((sk) => sk.cardKey === libCard.key));
+    const rdEf = libSpec.onEnterEffects.find((e) => e.kind === 'enter_rush_double');
+    assert.ok(rdEf, 'Light Libelle has enter_rush_double');
+    assert.deepEqual(rdEf.filter, ['光'], 'enter_rush_double filter explicitly includes 光');
+    assert.equal(rdEf.includeSelfSubAttr, true, 'enter_rush_double includes self subAttr');
+
+    // Light Libelle オーバーラッシュ applies only to 光/@SUBATTR (NOT unrelated attributes like 炎!)
+    const sOr = createDefaultState();
+    sOr.teams[0].members[0] = { char: 'リィベル', face: '書を照らす光', tier: 'C3', atk: 5000, hp: 20000 };
+    sOr.teams[0].members[1] = { char: 'ヴィーナス', face: 'ハローフィクサー', tier: 'C3', atk: 5000, hp: 20000 }; // 光
+    sOr.teams[0].members[2] = { char: 'アナ', face: '賀正ウェルカム', tier: 'C3', atk: 5000, hp: 20000 }; // 炎
+    sOr.skillRecords = [{ char: 'リィベル', face: '書を照らす光', skill: 'オーバーラッシュ', uses: 1, target: '自动', overrides: { 1: { ref: 200 } } }];
+    const dmgOr = evaluateDamage(dbIndex, sOr);
+    assert.equal(dmgOr.charResults[1].jSidePct, 120, '光 ally receives OverRush +20% independent mult');
+    assert.equal(dmgOr.charResults[2].jSidePct, 100, 'Non-光/non-subAttr 炎 ally does NOT receive OverRush');
+  }
+
+  // 2. Enemy CT delays (セーラ/ナミエル/コハルコ EX1) must NOT delay allies
+  for (const [ch, fc] of [
+    ['セーラ', 'おちゃめな副会長'],
+    ['ナミエル', 'クール＆クリーン'],
+    ['コハルコ', '正義のハッカー'],
+  ]) {
+    const sk = dbIndex.skillByKey.get(`${ch}|${fc}|EX1`);
+    assert.equal(sk.loop.ctMods.length, 0, `${sk.key} enemy CT delay must not be parsed as ally CT delay`);
+  }
+
+  // 3. Additive "さらに" CT shorten & ルリエル|加護の角笛 EX1 highest_atk single-target
+  {
+    const s = createDefaultState();
+    s.teams[0].autoBaseStats = false;
+    s.teams[0].members[0] = { char: 'ルリエル', face: '加護の角笛', tier: 'C3', atk: 3000, hp: 15000 }; // 光
+    s.teams[0].members[1] = { char: 'ヴィーナス', face: 'ハローフィクサー', tier: 'C3', atk: 9000, hp: 15000 }; // 光, highest ATK!
+    s.teams[0].members[2] = { char: 'フィオナ', face: '流星の姫君', tier: 'C3', atk: 4000, hp: 15000 }; // 闇
+    s.exLoop.timeline.steps = 3;
+    s.exLoop.timeline.initExOverride = 300;
+    s.exLoop.timeline.initPositions = [1, 2, 2];
+    s.exLoop.timeline.defaultActions = ['EX1', '普攻', '普攻'];
+    const tl = simulateTimeline(dbIndex, s.teams[0], s.exLoop, evaluateDamage(dbIndex, s), s.raid);
+    const step2 = tl.steps[1];
+    const venusAct = step2.actions.find((a) => a.slotIdx === 1);
+    const fionaAct = step2.actions.find((a) => a.slotIdx === 2);
+    assert.ok(Math.abs((venusAct?.shortenPct || 0) - 40.2) < 0.05, `Highest-ATK 光 ally gets 16.8+23.4=40.2% CT shorten (got ${venusAct?.shortenPct})`);
+    assert.equal(fionaAct?.shortenPct || 0, 0, 'Non-highest-ATK ally gets 0% CT shorten from ルリエル EX1');
+  }
+
+  // 4. コハルコ|正義のハッカー EX2 additive光 CT shorten: 12.3 + 17.6 = 29.9%
+  {
+    const s = createDefaultState();
+    s.teams[0].members[0] = { char: 'コハルコ', face: '正義のハッカー', tier: 'C3', atk: 3000, hp: 15000 }; // 光
+    s.teams[0].members[1] = { char: 'フィオナ', face: '流星の姫君', tier: 'C3', atk: 4000, hp: 15000 }; // 闇
+    s.exLoop.timeline.steps = 3;
+    s.exLoop.timeline.initExOverride = 300;
+    s.exLoop.timeline.initPositions = [1, 2];
+    s.exLoop.timeline.defaultActions = ['EX2', '普攻'];
+    const tl = simulateTimeline(dbIndex, s.teams[0], s.exLoop, evaluateDamage(dbIndex, s), s.raid);
+    const kAct = tl.steps[0].actions[0];
+    const fAct = tl.steps[1].actions.find((a) => a.slotIdx === 1);
+    assert.ok(Math.abs((kAct?.shortenPct || 0) - 29.9) < 0.05, `光 ally gets 12.3+17.6=29.9% CT shorten (got ${kAct?.shortenPct})`);
+    assert.ok(Math.abs((fAct?.shortenPct || 0) - 12.3) < 0.05, `Non-光 ally gets base 12.3% CT shorten (got ${fAct?.shortenPct})`);
+  }
+
+  // 5. Counter-only カウンター[進攻] skills must NOT trigger immediate notesAdvance on cast
+  for (const k of [
+    'クーシェン|空神メイド化計画|EX2',
+    'レミカ(ちぃ)|リトルアーネスト|EX2',
+    'マトイ《纏雷》|絶対普遍の守り手|EX2',
+    'セナリィ《女帝》|悪即ブーステッド|EX2',
+    'ヒルディオーネ|カジノスパイラル|EX2',
+    'リーリア|初春プリズム|EX1',
+    'トワ先生|恋は黄昏ビギナー|EX1',
+  ]) {
+    const sk = dbIndex.skillByKey.get(k);
+    assert.equal(sk.loop.notesAdvance.length, 0, `${k} counter-only pull must not fire immediately on cast`);
+  }
+});
+
+test('Total War auto early-break transition directly to post-break & EX-loop shield CT markers (r1/r3, start/end)', () => {
+  const s = createDefaultState();
+  s.teams[0].members = [
+    { char: 'ヴィーナス《神光》', face: 'ノヴァゴッデス', tier: 'C3' },
+    { char: 'ルヴィネ', face: '新たなる女神の器', tier: 'C3' },
+    { char: 'メルエル《極光》', face: 'サーヴァントノヴァ', tier: 'C3' },
+    { char: 'ルリエル', face: '加護の角笛', tier: 'C3' },
+    { char: '梨緒', face: '雷撃の閃光', tier: 'C3' },
+  ];
+  const team = s.teams[0];
+  const dmgEval = evaluateDamage(dbIndex, s);
+  const tl = simulateTimeline(dbIndex, team, {
+    ...s.exLoop,
+    timeStopReady: true,
+    members: [0, 1, 2, 3, 4].map(() => ({ tier: 'C3', equipExUp: 250 })),
+    timeline: {
+      ...s.exLoop.timeline,
+      steps: 24,
+      initExOverride: 400,
+      initPositions: [1, 1, 2, 2, 2],
+      defaultActions: ['EX2', 'EX2', 'EX2', 'EX1', 'EX2'],
+    },
+  });
+
+  // 1. r1 start-anchored: Light team breaks 6000 shield well before 10CT and transitions directly to 盾后 1CT
+  const r1Start = resolveRaidTimelinePlan(dbIndex, dmgEval, tl, {
+    round: 'r1',
+    adv1: '光',
+    adv2: '',
+    enemies: 5,
+    subAttr: ['', '', '', '', ''],
+    shield1Len: 10,
+    shield2Len: 10,
+    anchorMode: 'start',
+    anchorStep: 2,
+  });
+  assert.equal(r1Start.evaluation.shield1Rem, 0, 'r1 start-anchored breaks Shield 1');
+  assert.ok(r1Start.earlyBreak1 && r1Start.effectiveShield1Len < 10, `r1 breaks early in ${r1Start.effectiveShield1Len}CT < 10CT`);
+  assert.equal(r1Start.evaluation.break1UsedCt, r1Start.effectiveShield1Len, 'Effective shield length matches exact break CT');
+  assert.equal(r1Start.evaluation.rows.filter((r) => r.active && r.afterBreak).length, 0, 'Zero wasted post-break rows');
+  const r1BreakCt = r1Start.mapped.rows[r1Start.effectiveShield1Len].sourceCt;
+  const r1PostCt = r1Start.mapped.rows[11].sourceCt;
+  assert.equal(r1PostCt, r1BreakCt + 1, '盾后 1CT immediately follows breaking CT with zero wasted CTs');
+  assert.equal(r1Start.ctMarkers.get(r1Start.mapped.rows[0].sourceCt)?.shortTag, '盾前');
+  assert.equal(r1Start.ctMarkers.get(r1BreakCt)?.shortTag, '破盾');
+  assert.equal(r1Start.ctMarkers.get(r1BreakCt)?.brokeHere, true);
+  assert.equal(r1Start.ctMarkers.get(r1PostCt)?.shortTag, '盾后');
+
+  // 2. r1 end-anchored pinned to the exact same post-break step finds minimal valid early-break ending at r1PostCt - 1
+  //    and round-trips 100% identically when fed back into start mode!
+  const r1PostStep = r1Start.mapped.rows[11].sourceStep;
+  const r1End = resolveRaidTimelinePlan(dbIndex, dmgEval, tl, {
+    round: 'r1',
+    adv1: '光',
+    adv2: '',
+    enemies: 5,
+    subAttr: ['', '', '', '', ''],
+    shield1Len: 10,
+    shield2Len: 10,
+    anchorMode: 'end',
+    anchorStep: r1PostStep,
+  });
+  assert.equal(r1End.evaluation.shield1Rem, 0, 'r1 end-anchored breaks Shield 1');
+  assert.equal(r1End.evaluation.break1UsedCt, r1End.effectiveShield1Len, 'r1 end-anchored breaks exactly on final shield CT');
+  assert.equal(r1End.mapped.rows[r1End.effectiveShield1Len].sourceCt, r1PostCt - 1, 'r1 end-anchored break CT is immediately before 盾后 1CT');
+  assert.equal(r1End.mapped.rows[11].sourceCt, r1PostCt, 'r1 end-anchored 盾后 1CT aligns to pinned step');
+  assert.equal(r1End.evaluation.rows.filter((r) => r.active && r.afterBreak).length, 0, 'r1 end-anchored has zero wasted post-break rows');
+  const r1EndRoundTrip = resolveRaidTimelinePlan(dbIndex, dmgEval, tl, {
+    round: 'r1',
+    adv1: '光',
+    adv2: '',
+    enemies: 5,
+    subAttr: ['', '', '', '', ''],
+    shield1Len: 10,
+    shield2Len: 10,
+    anchorMode: 'start',
+    anchorStep: r1End.mapped.rows[0].sourceStep,
+  });
+  assert.equal(r1EndRoundTrip.effectiveShield1Len, r1End.effectiveShield1Len, 'r1 end->start round-trip length matches identically');
+  assert.equal(r1EndRoundTrip.mapped.windowEndCt, r1End.mapped.windowEndCt, 'r1 end->start round-trip 盾后 1CT matches identically');
+
+  // 3. r3 dual early-break in start mode & end mode: 盾前 -> 一盾(break) -> 盾间 -> 二盾(break) -> 盾后
+  const r3Start = resolveRaidTimelinePlan(dbIndex, dmgEval, tl, {
+    round: 'r3',
+    adv1: '光',
+    adv2: '雷',
+    enemies: 5,
+    subAttr: ['', '', '', '', ''],
+    shield1Len: 10,
+    shield2Len: 10,
+    anchorMode: 'start',
+    anchorStep: 2,
+  });
+  assert.equal(r3Start.evaluation.shield1Rem, 0);
+  assert.equal(r3Start.evaluation.shield2Rem, 0);
+  assert.ok(r3Start.earlyBreak1 && r3Start.effectiveShield1Len < 10, `r3 Shield 1 breaks early in ${r3Start.effectiveShield1Len}CT`);
+  assert.ok(r3Start.earlyBreak2 && r3Start.effectiveShield2Len < 10, `r3 Shield 2 breaks early in ${r3Start.effectiveShield2Len}CT`);
+  assert.equal(r3Start.evaluation.rows.filter((r) => r.active && r.afterBreak).length, 0, 'r3 has zero wasted post-break rows');
+  const r3Break1Ct = r3Start.mapped.rows[r3Start.effectiveShield1Len].sourceCt;
+  const r3MidCt = r3Start.mapped.rows[11].sourceCt;
+  const r3S2FirstCt = r3Start.mapped.rows[12].sourceCt;
+  const r3Break2Ct = r3Start.mapped.rows[11 + r3Start.effectiveShield2Len].sourceCt;
+  const r3PostCt = r3Start.mapped.rows[22].sourceCt;
+  assert.equal(r3MidCt, r3Break1Ct + 1, 'r3 盾间 1CT immediately follows Shield 1 break');
+  assert.equal(r3S2FirstCt, r3MidCt + 1, 'r3 Shield 2 immediately follows 盾间 1CT');
+  assert.equal(r3PostCt, r3Break2Ct + 1, 'r3 盾后 1CT immediately follows Shield 2 break');
+  assert.equal(r3Start.ctMarkers.get(r3Break1Ct)?.shortTag, '1盾破');
+  assert.equal(r3Start.ctMarkers.get(r3MidCt)?.shortTag, '盾间');
+  assert.equal(r3Start.ctMarkers.get(r3Break2Ct)?.shortTag, '2盾破');
+  assert.equal(r3Start.ctMarkers.get(r3PostCt)?.shortTag, '盾后');
+
+  // Verify r3 end-anchored breaks both shields on their exact final CTs and round-trips identically into start mode
+  const r3PostStep = r3Start.mapped.rows[22].sourceStep;
+  const r3End = resolveRaidTimelinePlan(dbIndex, dmgEval, tl, {
+    round: 'r3',
+    adv1: '光',
+    adv2: '雷',
+    enemies: 5,
+    subAttr: ['', '', '', '', ''],
+    shield1Len: 10,
+    shield2Len: 10,
+    anchorMode: 'end',
+    anchorStep: r3PostStep,
+  });
+  assert.equal(r3End.evaluation.shield1Rem, 0);
+  assert.equal(r3End.evaluation.shield2Rem, 0);
+  assert.equal(r3End.evaluation.break1UsedCt, r3End.effectiveShield1Len);
+  assert.equal(r3End.evaluation.break2UsedCt, r3End.effectiveShield2Len);
+  assert.equal(r3End.evaluation.rows.filter((r) => r.active && r.afterBreak).length, 0);
+  const r3EndRoundTrip = resolveRaidTimelinePlan(dbIndex, dmgEval, tl, {
+    round: 'r3',
+    adv1: '光',
+    adv2: '雷',
+    enemies: 5,
+    subAttr: ['', '', '', '', ''],
+    shield1Len: 10,
+    shield2Len: 10,
+    anchorMode: 'start',
+    anchorStep: r3End.mapped.rows[0].sourceStep,
+  });
+  assert.equal(r3EndRoundTrip.effectiveShield1Len, r3End.effectiveShield1Len, 'r3 end->start round-trip Shield 1 length matches identically');
+  assert.equal(r3EndRoundTrip.effectiveShield2Len, r3End.effectiveShield2Len, 'r3 end->start round-trip Shield 2 length matches identically');
+  assert.equal(r3EndRoundTrip.mapped.windowEndCt, r3End.mapped.windowEndCt, 'r3 end->start round-trip 盾后 1CT matches identically');
+
+  // 4. Unbroken shield (non-advantage team on r3) stays at full 10CT cap without false truncation
+  const r3Unbroken = resolveRaidTimelinePlan(dbIndex, dmgEval, tl, {
+    round: 'r3',
+    adv1: '炎',
+    adv2: '',
+    enemies: 1,
+    subAttr: ['', '', '', '', ''],
+    shield1Len: 10,
+    shield2Len: 10,
+    anchorMode: 'start',
+    anchorStep: 1,
+  });
+  assert.equal(r3Unbroken.earlyBreak1, false);
+  assert.equal(r3Unbroken.effectiveShield1Len, 10);
+  assert.ok(r3Unbroken.evaluation.shield1Rem > 0);
 });

@@ -1,6 +1,7 @@
 // EX-Loop View: Unified Compact Interactive EX-Loop & Timeline Workbench
 // Single-screen workflow: compact 5-slot + Sister control strip -> live summary & EX curve -> step-by-step interactive axis
 import { analyzeSteadyLoop, buildLoopMembers, getSisterCounterSpec, isAbyssMember, simulateTimeline } from '../engine/exLoopEngine.js';
+import { resolveRaidTimelinePlan } from '../engine/raidEngine.js';
 import { ATTRIBUTES, EX_GAUGE_MAX, GROWTH_TIER_KEYS, RACES, formatSisterBaseAtkBadge } from '../engine/constants.js';
 import { renderAbyssSettings } from './gearView.js';
 
@@ -142,8 +143,8 @@ function getActionOptions(member) {
 
 function renderCompactExChart(steps, initEx) {
   if (!steps || steps.length === 0) return '<div class="text-muted">暂无推演步骤</div>';
-  const w = Math.max(780, steps.length * 36 + 70);
-  const h = 128;
+  const w = Math.max(920, steps.length * 42 + 80);
+  const h = 132;
   const padL = 36;
   const padR = 16;
   const padT = 12;
@@ -193,7 +194,7 @@ function renderCompactExChart(steps, initEx) {
     })
     .join('');
 
-  return `<svg viewBox="0 0 ${w} ${h}" style="display:block;width:100%;min-width:520px;height:auto;max-height:170px">
+  return `<svg viewBox="0 0 ${w} ${h}" style="display:block;width:100%;min-width:520px;height:auto;max-height:185px">
     <defs>
       <linearGradient id="exChartAreaGrad" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.26"/>
@@ -401,7 +402,7 @@ export function renderExLoopPage(ctx) {
         ${counterRow}
         <div class="ex-mcard-row ex-mcard-act-row">
           <select class="sel-sm" style="padding:3px 18px 3px 6px;font-size:11.5px;background-position:right 5px center;background-size:10px 10px" data-tl-defact="${i}" title="默认施放动作（同步排轴）">${actOpts}</select>
-          <label title="起跑位置CT（0=立刻行动，留空=自动）">位<input type="number" min="0" max="30" placeholder="自" class="num-xs" style="width:36px;padding:3px 3px;text-align:center" data-tl-initpos="${i}" value="${tl.initPositions?.[i] ?? ''}"></label>
+          <label class="ex-initpos-lbl" title="开局距 ACT 行动线的剩余 CT 格数：&#10;• 留空（自动）= 按下方「起跑」方式（PERFECT/GOOD/OK/NONE）自动计算开局站位&#10;• 填 0 = 开局立刻在 ACT 行动线出手&#10;• 填 1 = 推进 1CT 后出手（填相同数字的角色将在开局合击）"><span>初距CT</span><input type="number" min="0" max="30" placeholder="自动" class="num-xs ex-initpos-inp" data-tl-initpos="${i}" value="${tl.initPositions?.[i] ?? ''}"></label>
         </div>
       </div>`;
     })
@@ -573,9 +574,12 @@ export function renderExLoopPage(ctx) {
 
   if (subTab === 'timeline') {
     const sum = timeline.summary;
+    const raidPlan = state.raid?.linkExLoop && evalBase?.partyMeta ? resolveRaidTimelinePlan(dbIndex, evalBase, timeline, state.raid) : null;
+    const raidStepMarkers = raidPlan?.stepMarkers || null;
     const stepRows = timeline.steps
       .map((st) => {
         const ovr = tl.stepOverrides?.[st.step] || {};
+        const raidMark = raidStepMarkers ? raidStepMarkers.get(st.step) || null : null;
         const leaderOpts = st.arrived
           .map((si) => `<option value="${si}" ${si === st.leaderIdx ? 'selected' : ''}>${CIRCLED_NUMS[si]}${esc(members[si]?.char || '')}</option>`)
           .join('');
@@ -993,7 +997,7 @@ export function renderExLoopPage(ctx) {
             </td>`
           : '';
 
-        const rowCls = `${st.step > 1 && st.dt === 1 && !st.isUnisonWaitStep ? 'is-1ct' : ''} ${st.isUnisonWaitStep ? 'is-unison-wait' : ''} ${isLoopHit ? 'is-loop-hit' : ''}`;
+        const rowCls = `${st.step > 1 && st.dt === 1 && !st.isUnisonWaitStep ? 'is-1ct' : ''} ${st.isUnisonWaitStep ? 'is-unison-wait' : ''} ${isLoopHit ? 'is-loop-hit' : ''} ${raidMark ? `is-raid-${raidMark.tagClass}` : ''}`;
 
         const unisonRushNote =
           !st.isUnisonWaitStep && st.isUnison
@@ -1012,9 +1016,11 @@ export function renderExLoopPage(ctx) {
             : ''
         }`;
 
+        const stepCellTip = `累计 T=${st.totalCt}CT，距上步 +${st.dt}CT${st.step > 1 && st.dt === 1 && !st.isUnisonWaitStep ? '（左侧绿纵条 = 1CT 连动）' : ''}${raidMark ? `\n${raidMark.title}` : ''}`;
         return `<tr class="${rowCls}">
-          <td class="mono text-center" style="white-space:nowrap;font-size:11.5px" title="累计 T=${st.totalCt}CT，距上步 +${st.dt}CT">
-            <strong>#${st.step}</strong> <span class="text-muted">T${st.totalCt}</span>
+          <td class="mono text-center ex-cell-step" style="white-space:nowrap;font-size:11.5px" title="${esc(stepCellTip)}">
+            <div><strong>#${st.step}</strong> <span class="text-muted">T${st.totalCt}</span></div>
+            ${raidMark ? `<div class="ex-raid-tag is-${raidMark.tagClass}">${esc(raidMark.shortTag)}</div>` : ''}
           </td>
           <td class="text-center" style="white-space:nowrap">
             ${
@@ -1206,11 +1212,45 @@ export function renderExLoopPage(ctx) {
           </div>`;
         })()}
 
+        ${(() => {
+          const rEval = raidPlan?.evaluation;
+          const rMap = raidPlan?.mapped;
+          const rRound = String(state.raid?.round || 'r1').toUpperCase();
+          let raidSummaryHtml = '';
+          if (raidPlan && rEval && rMap && rMap.windowStartCt != null) {
+            const s1Txt =
+              rEval.break1UsedCt != null
+                ? `${rEval.round === 'r3' ? '一盾' : '护盾'} ${rEval.break1UsedCt}CT破${raidPlan.earlyBreak1 ? '(提前直转)' : ''}`
+                : `${rEval.round === 'r3' ? '一盾' : '护盾'}未破(余${rEval.shield1Rem})`;
+            const s2Txt =
+              rEval.round === 'r3'
+                ? rEval.break2UsedCt != null
+                  ? ` · 二盾 ${rEval.break2UsedCt}CT破${raidPlan.earlyBreak2 ? '(提前直转)' : ''}`
+                  : ` · 二盾未破(余${rEval.shield2Rem})`
+                : '';
+            raidSummaryHtml = `<button type="button" class="ex-leg-raid" data-nav="raid" title="点击前往总力战削盾页调整轮次、盾长上限或对齐基准">
+              <span class="ex-raid-tag is-s1">盾内</span>
+              <span class="ex-raid-tag is-break">破盾</span>
+              <span>总力 ${rRound}（T${rMap.windowStartCt}～T${rMap.windowEndCt}）：<strong>${esc(s1Txt)}${esc(s2Txt)}</strong></span>
+            </button>`;
+          } else if (state.raid && !state.raid.linkExLoop) {
+            raidSummaryHtml = `<button type="button" class="ex-leg-raid is-muted" data-nav="raid" title="总力战削盾当前为手动模式；开启「实时引用 EX 循环排轴」后自动在此标注盾内 CT">总力战削盾：手动模式（未标注盾内CT）</button>`;
+          }
+          return `<div class="ex-sheet-legend" id="ex-sheet-legend">
+            <div class="ex-leg-group">
+              <span class="ex-leg-item" title="该步距离上一步恰好 +1CT（无缝 1CT 连动）"><i class="ex-leg-bar is-green"></i>绿纵条 = 1CT连动</span>
+              <span class="ex-leg-item" title="该步执行 Unison 指令留在 0CT 等待后方队友合流"><i class="ex-leg-bar is-cyan"></i>青纵条 = Unison合流</span>
+              <span class="ex-leg-item" title="从该步起检测到 1CT 稳态循环闭环"><i class="ex-leg-swatch is-loop"></i>绿底行 = 1CT闭环</span>
+            </div>
+            ${raidSummaryHtml}
+          </div>`;
+        })()}
+
         <div class="table-wrap" data-scroll-preserve="ex-sheet-wrap" style="max-height:68vh;overflow-y:auto">
           <table class="ex-sheet ${showDetails ? 'with-details' : ''}">
             <thead>
               <tr>
-                <th style="width:66px">步 / CT</th>
+                <th style="width:78px">步 / CT</th>
                 <th style="width:76px">领队</th>
                 ${charHeadersHtml}
                 <th style="width:82px" title="悬停或点击任意 EX 格可查看完整逐项计算过程；金色 +100 为星力結晶 EX 缓冲值">EX</th>
@@ -1429,15 +1469,22 @@ export function renderExLoopPage(ctx) {
           }
         </div>
         <div class="toolbar" style="gap:6px;font-size:12px">
-          <span class="text-muted">起跑:</span>
-          <button class="btn btn-xs" data-tl-preset="2+3" title="1、2号位起跑0CT（立刻行动），3、4、5号位起跑1CT">2+3</button>
-          <button class="btn btn-xs" data-tl-preset="3+2" title="1、2、3号位起跑0CT（立刻行动），4、5号位起跑1CT">3+2</button>
-          <button class="btn btn-xs" data-tl-preset="2+2+1" title="1+2在0CT（立刻行动）、3+4在1CT、5在2CT">2+2+1</button>
-          <button class="btn btn-xs" data-tl-preset="auto" title="清空手动初位，按角色真实CT与ロケットスタート起跑">自动</button>
+          <span class="text-muted">起跑预设:</span>
+          <button class="btn btn-xs" data-tl-preset="2+3" title="1、2号位初距0CT（开局立刻行动），3、4、5号位初距1CT">2+3</button>
+          <button class="btn btn-xs" data-tl-preset="3+2" title="1、2、3号位初距0CT（开局立刻行动），4、5号位初距1CT">3+2</button>
+          <button class="btn btn-xs" data-tl-preset="2+2+1" title="1+2初距0CT（开局立刻行动）、3+4初距1CT、5初距2CT">2+2+1</button>
+          <button class="btn btn-xs" data-tl-preset="auto" title="清空手动初距CT，按角色真实初始CT与起跑方式（PERFECT/GOOD/OK/NONE）自动计算">自动</button>
           <button class="btn btn-xs" data-nav="team" title="前往「阵容配置」修改 EX 装备、饰品附魔与最终 ATK/HP">⚙️ 阵容/装备</button>
           <button class="btn btn-xs" id="btn-toggle-party-strip">${collapseParty ? '展开编队 ▼' : '收起编队 ▲'}</button>
         </div>
       </div>
+      ${
+        collapseParty
+          ? ''
+          : `<div class="ex-initpos-hint">
+              <strong>初距CT</strong> = 开局距 ACT 行动线的剩余 CT（<code>留空/自动</code> 按下方起跑方式自动计算；<code>0</code> 开局立刻行动；<code>1</code> 推进 1CT 后行动；填相同数字可编排开局合击，也可点右上 <code>2+3 / 3+2 / 2+2+1</code> 一键填好）。
+            </div>`
+      }
       ${collapseParty ? '' : `<div class="ex-member-strip" data-scroll-preserve="ex-member-strip">${memberCardsHtml}</div><div class="ex-sister-strip">${sisterStripHtml}</div>`}
     </div>
 

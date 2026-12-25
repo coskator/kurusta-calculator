@@ -1,5 +1,6 @@
-// Kurusta Calculator v3.2.5 — Main Application Controller
+// Kurusta Calculator v3.2.6 — Main Application Controller
 import {
+  APP_AUTHOR,
   APP_VERSION,
   DATA_DATE,
   NORMAL_ENCHANT_BY_ID,
@@ -13,7 +14,7 @@ import {
 } from './engine/constants.js';
 import { buildDbIndex, evaluateDamage, evaluateTimelineDamage } from './engine/damageEngine.js';
 import { buildSteadySyncPlan, buildSyncedSkillRecords, simulateTimeline } from './engine/exLoopEngine.js';
-import { applyBulkRaidLeader, buildRaidRowsFromTimeline, getRowActingSlotIndices, normalizeShieldLen } from './engine/raidEngine.js';
+import { applyBulkRaidLeader, getRowActingSlotIndices, normalizeShieldLen, resolveRaidTimelinePlan } from './engine/raidEngine.js';
 import {
   clearCorruptedSavedBackup,
   createDefaultState,
@@ -352,7 +353,7 @@ export function bootApp(db) {
           <nav class="nav-list">${navHtml}</nav>
           <div class="sidebar-footer">
             <button class="btn btn-sm" id="btn-toggle-theme">${state.theme === 'light' ? '🌙 切换星夜暗色' : '☀️ 切换清爽亮色'}</button>
-            <div>原生领域引擎 · 单文件离线</div>
+            <div>作者：${APP_AUTHOR} · 单文件离线</div>
           </div>
         </aside>
         <main class="main-wrap">${corruptBanner}${migBanner}${enemyConflictBanner}${pageHtml}</main>
@@ -1003,11 +1004,8 @@ export function bootApp(db) {
       const team = state.teams[state.activeTeamIndex] || state.teams[0];
       const dmgEval = evaluateDamage(dbIndex, state);
       const tlRes = simulateTimeline(dbIndex, team, state.exLoop, dmgEval, state.raid);
-      const mapped = buildRaidRowsFromTimeline(dbIndex, tlRes, state.raid.round, state.raid.anchorStep, {
-        shield1Len: state.raid.shield1Len,
-        shield2Len: state.raid.shield2Len,
-        anchorMode: state.raid.anchorMode,
-      });
+      const plan = resolveRaidTimelinePlan(dbIndex, dmgEval, tlRes, state.raid);
+      const mapped = plan.mapped;
       state.raid.rows = mapped.rows.map((r) => ({ leader: r.leader, actions: [...r.actions] }));
       state.raid.linkExLoop = false;
       const lenDesc = state.raid.round === 'r3' ? `一盾${mapped.shield1Len}CT+二盾${mapped.shield2Len}CT` : `${mapped.shield1Len}CT盾`;
@@ -1021,11 +1019,7 @@ export function bootApp(db) {
       const slots = dmgEval.partyMeta.slots;
       const choice = state.raid.bulkLeaderChoice ?? '__auto_adv__';
       const mapped = state.raid.linkExLoop
-        ? buildRaidRowsFromTimeline(dbIndex, simulateTimeline(dbIndex, team, state.exLoop, dmgEval, state.raid), state.raid.round, state.raid.anchorStep, {
-            shield1Len: state.raid.shield1Len,
-            shield2Len: state.raid.shield2Len,
-            anchorMode: state.raid.anchorMode,
-          })
+        ? resolveRaidTimelinePlan(dbIndex, dmgEval, simulateTimeline(dbIndex, team, state.exLoop, dmgEval, state.raid), state.raid).mapped
         : null;
       const res = applyBulkRaidLeader({
         choice,
