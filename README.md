@@ -1,6 +1,6 @@
 # クルスタ伤害计算器 (Kurusta Calculator)
 
-《ティンクルスターナイツ（星骑士 / クルスタ）》原生 Web / 单文件离线伤害、EX 循环排轴与总力战计算器（当前版本 **v3.2.4**）。
+《ティンクルスターナイツ（星骑士 / クルスタ）》原生 Web / 单文件离线伤害、EX 循环排轴与总力战计算器（当前版本 **v3.2.5**）。
 
 - **在线直接使用（GitHub Pages）**：https://coskator.github.io/kurusta-calculator/
 - **单文件离线版下载（双击浏览器即用）**：[GitHub Releases](https://github.com/coskator/kurusta-calculator/releases/latest)
