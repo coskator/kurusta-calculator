@@ -1404,30 +1404,16 @@ export function getMemberCounterSpec(card, skills = [], tierKey = 'C3') {
   }
   // Limited battle-proc awake on-enter bonuses (梨緒 水着 星力共鳴 2x, アポロ プリティドール 回EX 1x, リィベル 書を照らす光 RUSH×2 3x, リーリア 初春プリズム 屏障 1x)
   const limitedBonusEf = uSpecForCounter?.onEnterEffects?.find((e) => e.maxProcs > 0);
-  if (limitedBonusEf) {
-    const maxP = limitedBonusEf.maxProcs;
-    const lblMap = {
-      star_resonance_thunder: '已触星共鳴',
-      enter_ex_by_subattr: '已触回EX',
-      enter_rush_double: '已触R×2',
-      enter_barrier: '已触屏障',
-    };
-    const descMap = {
-      star_resonance_thunder: '星力共鳴[雷]（每次清麗状態最多触发3发，1战限2回，退出清麗状態时未用完的共鸣失效）',
-      enter_ex_by_subattr: '移行直后副属性回EX（1战限1回）',
-      enter_rush_double: '移行直后RUSH×2（1战限3回）',
-      enter_barrier: '移行直后7回屏障（1战限1回）',
-    };
-    return {
-      kind: 'awake_bonus_procs',
-      effectKind: limitedBonusEf.kind,
-      label: lblMap[limitedBonusEf.kind] || '已触限次',
-      short: '限次',
-      max: maxP,
-      defaultOff: 0,
-      autoMaxOnWarmup: false,
-      tip: `开局前已触发「${descMap[limitedBonusEf.kind] || limitedBonusEf.label}」的次数 (0~${maxP}；填 ${maxP} 表示本战已达上限不再触发；留空默认 0，不随「初始计数拉满」自动耗尽)`,
-    };
+  const hasPrimarySkillUseCounter = (skills || []).some((sk) => {
+    const t = String(sk.fullText || '');
+    if (/EXスキル1の使用が(\d+)回目以降/.test(t)) return true;
+    return (sk.effects || []).some((e) => {
+      const c = String(e.caliber || '');
+      return c.includes('EX1使用回数') || (c.includes('累加型') && !c.includes('基准') && c.includes('自発動'));
+    });
+  });
+  if (limitedBonusEf && !hasPrimarySkillUseCounter) {
+    return buildLimitedBonusProcSpec(limitedBonusEf);
   }
   // Awake-transition scaling cards (モネ《傲慢》, イレーナ|魅惑チョコラート, ノルトハウゼン|星降らしの魔法使い, ジグ|竜焔の魔剣騎士)
   const hasTransEff = (skills || []).some(
@@ -1542,6 +1528,45 @@ export function getMemberCounterSpec(card, skills = [], tierKey = 'C3') {
   return null;
 }
 
+function buildLimitedBonusProcSpec(limitedBonusEf) {
+  const maxP = limitedBonusEf.maxProcs;
+  const lblMap = {
+    star_resonance_thunder: '已触星共鳴',
+    enter_ex_by_subattr: '已触回EX',
+    enter_rush_double: '已触R×2',
+    enter_barrier: '已触屏障',
+  };
+  const descMap = {
+    star_resonance_thunder: '星力共鳴[雷]（每次清麗状態最多触发3发，1战限2回，退出清麗状態时未用完的共鸣失效）',
+    enter_ex_by_subattr: '移行直后副属性回EX（1战限1回）',
+    enter_rush_double: '移行直后RUSH×2（1战限3回）',
+    enter_barrier: '移行直后7回屏障（1战限1回）',
+  };
+  return {
+    kind: 'awake_bonus_procs',
+    effectKind: limitedBonusEf.kind,
+    label: lblMap[limitedBonusEf.kind] || '已触限次',
+    short: '限次',
+    max: maxP,
+    defaultOff: 0,
+    autoMaxOnWarmup: false,
+    tip: `开局前已触发「${descMap[limitedBonusEf.kind] || limitedBonusEf.label}」的次数 (0~${maxP}；填 ${maxP} 表示本战已达上限不再触发；留空默认 0，不随「初始计数拉满」自动耗尽)`,
+  };
+}
+
+/**
+ * Secondary counter spec for cards that have BOTH a primary skill-use counter (e.g. リィベル|書を照らす光 EX1 uses)
+ * AND a battle-limited awake on-enter bonus (e.g. 竜灯状態 enter_rush_double 3x/battle), keeping both fields independent.
+ */
+export function getMemberBonusProcSpec(card, skills = [], tier = 'C3') {
+  if (!card) return null;
+  const primary = getMemberCounterSpec(card, skills, tier);
+  if (primary?.kind === 'awake_bonus_procs') return null;
+  const uSpec = parseUniqueStateSpec(card);
+  const limitedBonusEf = uSpec?.onEnterEffects?.find((e) => e.maxProcs > 0);
+  return limitedBonusEf ? buildLimitedBonusProcSpec(limitedBonusEf) : null;
+}
+
 export function buildLoopMembers(dbIndex, team, loopConfig, damageEval = null, precomputedSisterProfile = null) {
   const memberConfigs = (loopConfig && loopConfig.members) || [];
   const sisterProfile = precomputedSisterProfile || extractSisterLoopProfile(team, dbIndex);
@@ -1590,6 +1615,7 @@ export function buildLoopMembers(dbIndex, team, loopConfig, damageEval = null, p
       skills: valid ? dbIndex.skillsByCard.get(cardKey) || [] : [],
       uniqueState: valid ? parseUniqueStateSpec(card) : null,
       counterSpec: valid ? getMemberCounterSpec(card, dbIndex.skillsByCard.get(cardKey) || [], tier) : null,
+      bonusProcSpec: valid ? getMemberBonusProcSpec(card, dbIndex.skillsByCard.get(cardKey) || [], tier) : null,
       startAwake: Boolean(cfg.startAwake),
       initAwakeGauge:
         cfg.initAwakeGauge !== '' && cfg.initAwakeGauge != null && Number.isFinite(Number(cfg.initAwakeGauge))
@@ -1598,6 +1624,10 @@ export function buildLoopMembers(dbIndex, team, loopConfig, damageEval = null, p
       initCounter:
         cfg.initCounter !== '' && cfg.initCounter != null && Number.isFinite(Number(cfg.initCounter))
           ? Math.max(0, Math.floor(Number(cfg.initCounter)))
+          : null,
+      initBonusProcs:
+        cfg.initBonusProcs !== '' && cfg.initBonusProcs != null && Number.isFinite(Number(cfg.initBonusProcs))
+          ? Math.max(0, Math.floor(Number(cfg.initBonusProcs)))
           : null,
     };
 
@@ -2403,13 +2433,18 @@ function resolveSlotInitialCounters(members, loopConfig) {
         : spec.defaultOff ?? 0;
     const isLimitedEx1 = spec.kind === 'limited_ex1_uses';
     const isLimitedEx2 = spec.kind === 'limited_ex2_uses';
+    const secSpec = m.bonusProcSpec || null;
+    const secVal =
+      secSpec && m.initBonusProcs !== null && m.initBonusProcs !== undefined
+        ? Math.max(0, Math.min(secSpec.max, m.initBonusProcs))
+        : 0;
     return {
       kind: spec.kind,
       accSkill: spec.accSkill || null,
-      bonusEffectKind: spec.kind === 'awake_bonus_procs' ? spec.effectKind || null : null,
+      bonusEffectKind: spec.kind === 'awake_bonus_procs' ? spec.effectKind || null : secSpec?.effectKind || null,
       value: effVal,
       priorExits: spec.kind === 'awake_exits' ? effVal : 0,
-      priorBonusProcs: spec.kind === 'awake_bonus_procs' ? effVal : 0,
+      priorBonusProcs: spec.kind === 'awake_bonus_procs' ? effVal : secSpec ? secVal : 0,
       priorEx1:
         isLimitedEx1 || spec.kind === 'self_ex1_uses' || (spec.kind === 'self_acc_uses' && spec.accSkill === 'EX1')
           ? effVal
@@ -2596,6 +2631,9 @@ function simulateSteadyChargedByBeat(beats, members, dbIndex, steadyChargeCtx = 
 
 function simulateSteadyExCostReduceByBeat(beats, members, dbIndex, ctInterval, ctx = null) {
   const costBuffs = [[], [], [], [], []];
+  const stealthRemainingCt = [0, 0, 0, 0, 0];
+  const stealthFlags = [false, false, false, false, false];
+  const validCount = members.filter((m) => m?.valid).length;
   const dummyPos = [1, 2, 3, 4, 5];
   const numBeats = Math.max(1, beats.length);
   const cycleCt = Math.max(1, numBeats * Math.max(1, ctInterval));
@@ -2609,8 +2647,13 @@ function simulateSteadyExCostReduceByBeat(beats, members, dbIndex, ctInterval, c
   const raidEnemies = ctx?.raidEnemies ?? 5;
   const beatCasterCharged = ctx?.beatCasterCharged || [];
   const initCounters = ctx?.initCounters || null;
-  const steadyStealth = ctx?.steadyStealth || [];
   const stunnedEnemies = ctx?.stunnedEnemies ?? 0;
+
+  const grantSteadyStealth = (ti, durCt = 40) => {
+    if (validCount < 2 || ti < 0 || ti >= 5) return;
+    stealthRemainingCt[ti] = Math.max(stealthRemainingCt[ti], Math.max(1, Number(durCt) || 40));
+    stealthFlags[ti] = true;
+  };
 
   for (let pass = 0; pass < totalPasses; pass++) {
     const isRecordPass = pass === totalPasses - 1;
@@ -2620,6 +2663,10 @@ function simulateSteadyExCostReduceByBeat(beats, members, dbIndex, ctInterval, c
           costBuffs[si] = costBuffs[si]
             .map((b) => (b.remainingCt != null ? { ...b, remainingCt: b.remainingCt - ctInterval } : b))
             .filter((b) => (b.remainingCt == null || b.remainingCt > 0) && (b.usesLeft == null || b.usesLeft > 0));
+          if (stealthRemainingCt[si] > 0) {
+            stealthRemainingCt[si] = Math.max(0, stealthRemainingCt[si] - ctInterval);
+            if (stealthRemainingCt[si] <= 0) stealthFlags[si] = false;
+          }
         }
       }
       const beat = beats[bi];
@@ -2632,6 +2679,7 @@ function simulateSteadyExCostReduceByBeat(beats, members, dbIndex, ctInterval, c
         const sk = dbIndex.skillByKey.get(`${m.cardKey}|${act.action}`);
         if (!sk?.loop) continue;
 
+        const wasStealthAtCast = stealthRemainingCt[si] > 0;
         const selfFlat = costBuffs[si].filter((b) => b.kind === 'exFlatReduce' && !b.fromOtherAlly).reduce((a, b) => a + b.value, 0);
         const otherFlat = costBuffs[si].filter((b) => b.kind === 'exFlatReduce' && b.fromOtherAlly).reduce((a, b) => a + b.value, 0);
         const selfPct = costBuffs[si].filter((b) => b.kind === 'exPctReduce' && !b.fromOtherAlly).reduce((a, b) => a + b.value, 0);
@@ -2650,6 +2698,30 @@ function simulateSteadyExCostReduceByBeat(beats, members, dbIndex, ctInterval, c
           }
         }
         costBuffs[si] = costBuffs[si].filter((b) => (b.remainingCt == null || b.remainingCt > 0) && (b.usesLeft == null || b.usesLeft > 0));
+
+        // Track beat-by-beat stealth grants (with duration & >=2-member rule)
+        if (sk.loop.grantsStealth && !(sk.loop.stealthGrant || []).some((sg) => sg.target?.scope === 'self')) {
+          grantSteadyStealth(si, 40);
+        }
+        for (const sg of sk.loop.stealthGrant || []) {
+          const sgGateOk =
+            !sg.gate ||
+            evalLoopClauseGate(sg.gate, {
+              members,
+              active: activeIndices,
+              casterIdx: si,
+              rush,
+              activeCount: activeIndices.length,
+              fohActive,
+              overhealActive: fohActive,
+              wasCharged: Boolean(beatCasterCharged[bi]?.[si]),
+              wasStealth: wasStealthAtCast,
+              stunnedEnemies,
+            });
+          if (!sgGateOk) continue;
+          const sTgts = resolveLoopTargets(sg.target, si, members, dummyPos, activeIndices, { stealth: stealthFlags });
+          for (const ti of sTgts) grantSteadyStealth(ti, sg.durationCt || 40);
+        }
 
         // Grant new exCostReduce buffs AFTER cast (so self "next EX" never applies to this same cast)
         for (const er of sk.loop.exCostReduce || []) {
@@ -2676,11 +2748,15 @@ function simulateSteadyExCostReduceByBeat(beats, members, dbIndex, ctInterval, c
             enemyCount: raidEnemies,
             skillUseCount: steadySkillUseCount,
             wasCharged: Boolean(beatCasterCharged[bi]?.[si]),
-            wasStealth: Boolean(steadyStealth[si]),
+            wasStealth: wasStealthAtCast,
             stunnedEnemies,
             bellLv: slotInit?.kind === 'bell_lv' ? slotInit.value : (m.starAbility?.startBellLv ?? 0),
           });
           if (val <= 0) continue;
+          if (er.gate?.stealth && String(er.raw || '').includes('ステルス状態を解除')) {
+            stealthRemainingCt[si] = 0;
+            stealthFlags[si] = false;
+          }
           const tgts = resolveLoopTargets(er.target, si, members, dummyPos, activeIndices);
           for (const ti of tgts) {
             costBuffs[ti].push({
@@ -3386,20 +3462,22 @@ export function analyzeSteadyLoop(dbIndex, team, loopConfig, damageEval = null, 
     dbIndex,
     steadyChargeCtx
   );
-  // Pre-scan steady-cycle stealth grants so stealth gates & stealth_allies pulls resolve accurately in steady mode
+  // Pre-scan steady-cycle stealth grants (requires >=2 party members) so stealth_allies pulls resolve accurately in steady mode
   const steadyStealth = [false, false, false, false, false];
   const preDummyPos = [1, 2, 3, 4, 5];
-  for (const b of beats) {
-    const bActive = b.actions.map((a) => a.slotIdx);
-    for (const a of b.actions || []) {
-      const m = members[a.slotIdx];
-      if (!m?.valid || a.action === '普攻' || a.action === '蓄力' || a.action === 'Unison') continue;
-      const sk = dbIndex.skillByKey.get(`${m.cardKey}|${a.action}`);
-      if (!sk?.loop) continue;
-      if (sk.loop.grantsStealth) steadyStealth[a.slotIdx] = true;
-      for (const sg of sk.loop.stealthGrant || []) {
-        const sTgts = resolveLoopTargets(sg.target, a.slotIdx, members, preDummyPos, bActive, { stealth: steadyStealth });
-        for (const ti of sTgts) steadyStealth[ti] = true;
+  if (validIndices.length >= 2) {
+    for (const b of beats) {
+      const bActive = b.actions.map((a) => a.slotIdx);
+      for (const a of b.actions || []) {
+        const m = members[a.slotIdx];
+        if (!m?.valid || a.action === '普攻' || a.action === '蓄力' || a.action === 'Unison') continue;
+        const sk = dbIndex.skillByKey.get(`${m.cardKey}|${a.action}`);
+        if (!sk?.loop) continue;
+        if (sk.loop.grantsStealth) steadyStealth[a.slotIdx] = true;
+        for (const sg of sk.loop.stealthGrant || []) {
+          const sTgts = resolveLoopTargets(sg.target, a.slotIdx, members, preDummyPos, bActive, { stealth: steadyStealth });
+          for (const ti of sTgts) steadyStealth[ti] = true;
+        }
       }
     }
   }
@@ -4828,8 +4906,21 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
   const charged = [false, false, false, false, false];
   const chargeUses = [0, 0, 0, 0, 0];
   const superCharged = [false, false, false, false, false];
+  const stealthRemainingCt = [0, 0, 0, 0, 0];
   const stealth = [false, false, false, false, false];
   const firstChargeShortenUsed = [false, false, false, false, false];
+
+  const grantStealthTo = (ti, durCt = 40) => {
+    // Kurusta rule: ※ステルス状態：味方が1人だけの状態では発動しない
+    if (validIndices.length < 2 || ti < 0 || ti >= 5) return;
+    stealthRemainingCt[ti] = Math.max(stealthRemainingCt[ti], Math.max(1, Number(durCt) || 40));
+    stealth[ti] = true;
+  };
+  const clearStealthAt = (ti) => {
+    if (ti < 0 || ti >= 5) return;
+    stealthRemainingCt[ti] = 0;
+    stealth[ti] = false;
+  };
 
   const grantChargeState = (ti, uses = 1, isSuper = false) => {
     if (ti < 0 || ti >= 5) return;
@@ -5122,6 +5213,10 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
     }
     for (let idx = 0; idx < 5; idx++) {
       if (godRemainingCt[idx] > 0) godRemainingCt[idx] = Math.max(0, godRemainingCt[idx] - deltaCt);
+      if (stealthRemainingCt[idx] > 0) {
+        stealthRemainingCt[idx] = Math.max(0, stealthRemainingCt[idx] - deltaCt);
+        if (stealthRemainingCt[idx] <= 0) stealth[idx] = false;
+      }
       if (liveSubAttrSlots[idx]) {
         liveSubAttrSlots[idx].remainingCt = Math.max(0, liveSubAttrSlots[idx].remainingCt - deltaCt);
         if (liveSubAttrSlots[idx].remainingCt <= 0) liveSubAttrSlots[idx] = null;
@@ -6821,7 +6916,10 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
             warnings.push(`${m.char} 没有技能「${executed}」，已自动改为普攻`);
             executed = '普攻';
           } else {
-            if ((sk.loop.selfExReduce || []).some((sr) => sr.kind === 'stunned_enemies')) {
+            if (
+              (sk.loop.selfExReduce || []).some((sr) => sr.kind === 'stunned_enemies') ||
+              (sk.loop.exCostReduce || []).some((er) => er.gate?.minStunnedEnemies != null)
+            ) {
               usesStunnedCostReduce = true;
             }
             costDetail = calcSkillExCostDetailed(sk, {
@@ -6992,7 +7090,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
                 }
                 if (rpOk) {
                   skillReturnPos = sk.loop.returnPos;
-                  if (rg?.stealth) stealth[i] = false;
+                  if (rg?.stealth) clearStealthAt(i);
                 }
               }
               // Heal EX skills resolve HP recovery BEFORE evaluating OH/FOH-gated effects (notesAdvance, ctMods, exCostReduce, exGain)!
@@ -7045,13 +7143,13 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
               // Priority self Super Charge also affects this cast.
               applyChargeGrants('priority', baseLoopGateCtx, { stealth });
               const preStealthGateCtx = { ...baseLoopGateCtx, wasCharged: skillWasCharged };
-              if (sk.loop.grantsStealth) {
-                stealth[i] = true;
+              if (sk.loop.grantsStealth && !(sk.loop.stealthGrant || []).some((sg) => sg.target?.scope === 'self')) {
+                grantStealthTo(i, 40);
               }
               for (const sg of sk.loop.stealthGrant || []) {
                 if (sg.gate && !evalLoopClauseGate(sg.gate, preStealthGateCtx)) continue;
                 const sTgts = resolveLoopTargets(sg.target, i, members, positions, active, { stealth });
-                for (const ti of sTgts) stealth[ti] = true;
+                for (const ti of sTgts) grantStealthTo(ti, sg.durationCt || 40);
               }
               for (const grp of sk.loop.grantReturnPos || []) {
                 const tgts = resolveLoopTargets(grp.target, i, members, positions, active).filter((ti) =>
@@ -7522,7 +7620,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
                 });
                 if (val <= 0) continue;
                 if (er.gate?.stealth && String(er.raw || '').includes('ステルス状態を解除')) {
-                  stealth[i] = false;
+                  clearStealthAt(i);
                 }
                 const tgts = resolveLoopTargets(er.target, i, members, positions, active);
                 for (const ti of tgts) {
@@ -8956,6 +9054,10 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
           if (avgVuln !== 40) {
             overrides[x.slot] = { ...(overrides[x.slot] || {}), val: Math.round(avgVuln * 10000) / 10000 };
           }
+        } else if (sk.title === '竜焔の魔剣騎士' && String(sk.skill || '').startsWith('EX2+') && x.slot === 2) {
+          const avgCrit =
+            x.aliveCasts.reduce((a, c) => a + Math.min(60, Math.max(0, c.awakeTransitions || 0) * 20), 0) / x.aliveCasts.length;
+          overrides[x.slot] = { ...(overrides[x.slot] || {}), val: Math.round(avgCrit * 10000) / 10000 };
         }
       }
     }

@@ -85,7 +85,8 @@ function buildSingleTimelineRaidRow(dbIndex, members, st, targetCt = null) {
       }
     }
   }
-  const leaderChar = !st.isWaitStep && st.leaderIdx != null && actions[st.leaderIdx] ? members[st.leaderIdx]?.char || '' : '';
+  const leaderSlot = !st.isWaitStep && st.leaderIdx != null && actions[st.leaderIdx] ? st.leaderIdx : null;
+  const leaderChar = leaderSlot != null ? members[leaderSlot]?.char || '' : '';
   const stepSubAttrs = [0, 1, 2, 3, 4].map((ci) => (Array.isArray(st.subAttrAfter) ? st.subAttrAfter[ci] || '' : ''));
   const stepGodFlags = [0, 1, 2, 3, 4].map((ci) => {
     const actOnSt = !st.isWaitStep ? (st.actions || []).find((x) => x.slotIdx === ci) : null;
@@ -94,12 +95,34 @@ function buildSingleTimelineRaidRow(dbIndex, members, st, targetCt = null) {
   });
   return {
     leader: leaderChar,
+    leaderSlot,
     actions,
     sourceStep: st.step,
     sourceCt: st.totalCt,
     stepSubAttrs,
     stepGodFlags,
   };
+}
+
+/**
+ * Resolve a Raid row's leader slot index (0..4) unambiguously even when two party slots
+ * share the same character name with different card faces/attributes.
+ * Prefers explicit numeric `row.leaderSlot`, falling back to legacy `row.leader` name match.
+ */
+export function resolveRaidRowLeaderSlot(row, slots, actingSet = null) {
+  if (!row || !Array.isArray(slots)) return -1;
+  const ls = row.leaderSlot;
+  if (ls !== '' && ls !== null && ls !== undefined) {
+    const idx = Number(ls);
+    if (Number.isInteger(idx) && idx >= 0 && idx < 5 && slots[idx]?.validCard) {
+      if (!actingSet || actingSet.has(idx)) return idx;
+    }
+  }
+  if (row.leader) {
+    const idx = slots.findIndex((s, ci) => (!actingSet || actingSet.has(ci)) && s?.validCard && s.char === row.leader);
+    if (idx >= 0) return idx;
+  }
+  return -1;
 }
 
 function evaluateSingleRaidRowCut(dbIndex, slots, raidState, row) {
@@ -134,10 +157,8 @@ function evaluateSingleRaidRowCut(dbIndex, slots, raidState, row) {
 
   // Leader advantage determines unison +50 bonus multiplier (ONLY valid if leader has a verified executable action on this CT!)
   let leaderMult = 1;
-  if (row?.leader) {
-    const li = slots.findIndex((s, ci) => validActingSlots.has(ci) && s.char === row.leader);
-    if (li >= 0) leaderMult = favMults[li];
-  }
+  const li = resolveRaidRowLeaderSlot(row, slots, validActingSlots);
+  if (li >= 0) leaderMult = favMults[li];
   const unisonCut = actionCount >= 2 ? 50 * leaderMult : 0;
   const totalCut = perChar.reduce((a, b) => a + b, 0) + unisonCut;
   return { perChar, unisonCut, totalCut, actionCount };
@@ -151,7 +172,7 @@ function evaluateSingleRaidRowCut(dbIndex, slots, raidState, row) {
  * Empty CTs with no acting step are preserved as blank rows so multi-CT gaps never compress the shield window!
  */
 export function buildRaidRowsFromTimeline(dbIndex, timeline, round = 'r1', anchorStep = '', opts = {}) {
-  const rows = Array.from({ length: 23 }, () => ({ leader: '', actions: ['', '', '', '', ''], sourceStep: null, sourceCt: null }));
+  const rows = Array.from({ length: 23 }, () => ({ leader: '', leaderSlot: null, actions: ['', '', '', '', ''], sourceStep: null, sourceCt: null }));
   const steps = timeline?.steps || [];
   const members = timeline?.members || [];
   const shield1Len = normalizeShieldLen(opts?.shield1Len, 10);
@@ -160,6 +181,8 @@ export function buildRaidRowsFromTimeline(dbIndex, timeline, round = 'r1', ancho
   const activeIndices = getActiveRaidRowIndices(round, shield1Len, shield2Len);
   const windowLen = activeIndices.length;
   const endRowIdx = activeIndices[windowLen - 1];
+
+  const parsedAnchor = anchorStep !== '' && anchorStep != null && Number.isFinite(Number(anchorStep)) ? Number(anchorStep) : null;
 
   if (steps.length === 0) {
     return {
@@ -172,6 +195,8 @@ export function buildRaidRowsFromTimeline(dbIndex, timeline, round = 'r1', ancho
       endRowIdx,
       anchorIdx: -1,
       anchorStepNum: null,
+      requestedAnchorStep: parsedAnchor,
+      anchorFallback: parsedAnchor != null,
       anchorCt: null,
       windowStartCt: null,
       windowEndCt: null,
@@ -181,11 +206,12 @@ export function buildRaidRowsFromTimeline(dbIndex, timeline, round = 'r1', ancho
     };
   }
 
-  const parsedAnchor = anchorStep !== '' && anchorStep != null && Number.isFinite(Number(anchorStep)) ? Number(anchorStep) : null;
   let anchorIdx = anchorMode === 'start' ? 0 : steps.length - 1;
+  let anchorFallback = false;
   if (parsedAnchor != null) {
     const found = steps.findIndex((s) => s.step === parsedAnchor);
     if (found >= 0) anchorIdx = found;
+    else anchorFallback = true;
   }
 
   const anchorSt = steps[anchorIdx];
@@ -238,6 +264,8 @@ export function buildRaidRowsFromTimeline(dbIndex, timeline, round = 'r1', ancho
     endRowIdx,
     anchorIdx,
     anchorStepNum: anchorSt?.step ?? null,
+    requestedAnchorStep: parsedAnchor,
+    anchorFallback,
     anchorCt: Number.isFinite(anchorCt) ? anchorCt : null,
     windowStartCt,
     windowEndCt,
@@ -593,6 +621,7 @@ export function applyBulkRaidLeader({ choice, slots, raidState, exTimelineState,
         updatedCount++;
       }
     } else if (raidState.rows && raidState.rows[idx]) {
+      raidState.rows[idx].leaderSlot = pickIdx;
       raidState.rows[idx].leader = slots[pickIdx].char;
       updatedCount++;
     }

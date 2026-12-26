@@ -14,7 +14,7 @@ import {
 } from './engine/constants.js';
 import { buildDbIndex, evaluateDamage, evaluateTimelineDamage } from './engine/damageEngine.js';
 import { buildSteadySyncPlan, buildSyncedSkillRecords, simulateTimeline } from './engine/exLoopEngine.js';
-import { applyBulkRaidLeader, getRowActingSlotIndices, normalizeShieldLen, resolveRaidTimelinePlan } from './engine/raidEngine.js';
+import { applyBulkRaidLeader, getRowActingSlotIndices, normalizeShieldLen, resolveRaidRowLeaderSlot, resolveRaidTimelinePlan } from './engine/raidEngine.js';
 import {
   clearCorruptedSavedBackup,
   createDefaultState,
@@ -1011,7 +1011,7 @@ export function bootApp(db) {
       const tlRes = simulateTimeline(dbIndex, team, state.exLoop, dmgEval, state.raid);
       const plan = resolveRaidTimelinePlan(dbIndex, dmgEval, tlRes, state.raid);
       const mapped = plan.mapped;
-      state.raid.rows = mapped.rows.map((r) => ({ leader: r.leader, actions: [...r.actions] }));
+      state.raid.rows = mapped.rows.map((r) => ({ leader: r.leader, leaderSlot: r.leaderSlot ?? null, actions: [...r.actions] }));
       state.raid.linkExLoop = false;
       const lenDesc = state.raid.round === 'r3' ? `一盾${mapped.shield1Len}CT+二盾${mapped.shield2Len}CT` : `${mapped.shield1Len}CT盾`;
       showToast(`已按 ${lenDesc} 拷贝 EX 排轴（命中 ${mapped.mappedCount} 行动CT）为独立手动表`);
@@ -1044,7 +1044,7 @@ export function bootApp(db) {
       return;
     }
     if (btn.id === 'btn-raid-clear') {
-      state.raid.rows = Array.from({ length: 23 }, () => ({ leader: '', actions: ['', '', '', '', ''] }));
+      state.raid.rows = Array.from({ length: 23 }, () => ({ leader: '', leaderSlot: null, actions: ['', '', '', '', ''] }));
       state.raid.linkExLoop = false;
       showToast('已清空手动削盾表');
       render();
@@ -1495,6 +1495,16 @@ export function bootApp(db) {
       render();
       return;
     }
+    if (el.dataset.exmInitBonusProcs != null) {
+      const idx = Number(el.dataset.exmInitBonusProcs);
+      const maxP = Math.max(1, Number(el.dataset.maxBonusProcs) || 10);
+      const raw = parseNumOrEmpty(el.value);
+      if (state.exLoop?.members?.[idx]) {
+        state.exLoop.members[idx].initBonusProcs = raw === '' ? '' : Math.max(0, Math.min(maxP, Math.floor(Number(raw) || 0)));
+      }
+      render();
+      return;
+    }
     if (el.dataset.tlSisInitTrig != null) {
       const si = Number(el.dataset.tlSisInitTrig);
       const maxT = Math.max(1, Number(el.dataset.maxTrig) || 4);
@@ -1581,6 +1591,27 @@ export function bootApp(db) {
     if (el.dataset.tl) {
       const f = el.dataset.tl;
       state.exLoop.timeline[f] = el.type === 'number' ? Number(el.value) || 10 : el.value;
+      render();
+      return;
+    }
+    if (el.dataset.tlStunned != null) {
+      const raidEc = Math.max(1, Math.min(5, Number(state.raid?.enemies) || 5));
+      const v = Math.max(0, Math.min(raidEc, Math.floor(Number(el.value) || 0)));
+      state.exLoop.timeline.stunnedEnemies = v;
+      state.exLoop.steady.stunnedEnemies = v;
+      render();
+      return;
+    }
+    if (el.dataset.tlStepStunned != null) {
+      const stNum = Number(el.dataset.tlStepStunned);
+      if (!state.exLoop.timeline.stepOverrides) state.exLoop.timeline.stepOverrides = {};
+      if (!state.exLoop.timeline.stepOverrides[stNum]) state.exLoop.timeline.stepOverrides[stNum] = {};
+      if (el.value === '') {
+        delete state.exLoop.timeline.stepOverrides[stNum].stunnedEnemies;
+      } else {
+        const raidEc = Math.max(1, Math.min(5, Number(state.raid?.enemies) || 5));
+        state.exLoop.timeline.stepOverrides[stNum].stunnedEnemies = Math.max(0, Math.min(raidEc, Math.floor(Number(el.value) || 0)));
+      }
       render();
       return;
     }
@@ -1991,6 +2022,7 @@ export function bootApp(db) {
           state.exLoop.members[i].startAwake = false;
           state.exLoop.members[i].initAwakeGauge = '';
           state.exLoop.members[i].initCounter = '';
+          state.exLoop.members[i].initBonusProcs = '';
           state.exLoop.members[i].equipExInit = '';
           state.exLoop.members[i].equipExUp = '';
           state.exLoop.members[i].equipCtDelta = '';
@@ -2029,6 +2061,7 @@ export function bootApp(db) {
           state.exLoop.members[i].startAwake = false;
           state.exLoop.members[i].initAwakeGauge = '';
           state.exLoop.members[i].initCounter = '';
+          state.exLoop.members[i].initBonusProcs = '';
           state.exLoop.members[i].equipExInit = '';
           state.exLoop.members[i].equipExUp = '';
           state.exLoop.members[i].equipCtDelta = '';
@@ -2188,7 +2221,20 @@ export function bootApp(db) {
       return;
     }
     if (el.dataset.raidLeader != null) {
-      state.raid.rows[Number(el.dataset.raidLeader)].leader = el.value;
+      const row = state.raid.rows[Number(el.dataset.raidLeader)];
+      const raw = el.value;
+      if (raw === '') {
+        row.leaderSlot = null;
+        row.leader = '';
+      } else if (/^\d+$/.test(raw)) {
+        const ls = Number(raw);
+        const dmgEval = evaluateDamage(dbIndex, state);
+        row.leaderSlot = ls;
+        row.leader = dmgEval.partyMeta.slots[ls]?.char || '';
+      } else {
+        row.leaderSlot = null;
+        row.leader = raw;
+      }
       render();
       return;
     }
@@ -2203,14 +2249,18 @@ export function bootApp(db) {
       const rIdx = Number(el.dataset.raidRow);
       const row = state.raid.rows[rIdx];
       row.actions[Number(el.dataset.slot)] = el.value;
-      // Keep row leader valid among currently acting units
+      // Keep row leader valid among currently acting units (by slot index to distinguish same-name faces)
       const dmgEval = evaluateDamage(dbIndex, state);
       const slots = dmgEval.partyMeta.slots;
       const acting = getRowActingSlotIndices(row, slots, dbIndex);
       if (acting.length === 0) {
+        row.leaderSlot = null;
         row.leader = '';
-      } else if (!acting.some((ci) => slots[ci].char === row.leader)) {
-        row.leader = slots[acting[0]].char;
+      } else {
+        const resolved = resolveRaidRowLeaderSlot(row, slots, new Set(acting));
+        const nextLead = resolved >= 0 ? resolved : acting[0];
+        row.leaderSlot = nextLead;
+        row.leader = slots[nextLead].char;
       }
       render();
       return;
@@ -2261,6 +2311,27 @@ export function bootApp(db) {
       state.library.page = 1;
       clearTimeout(searchTimer);
       searchTimer = setTimeout(render, 140);
+      return;
+    }
+    if (el.dataset.tlStunned != null) {
+      const raidEc = Math.max(1, Math.min(5, Number(state.raid?.enemies) || 5));
+      const v = Math.max(0, Math.min(raidEc, Math.floor(Number(el.value) || 0)));
+      state.exLoop.timeline.stunnedEnemies = v;
+      state.exLoop.steady.stunnedEnemies = v;
+      render();
+      return;
+    }
+    if (el.dataset.tlStepStunned != null) {
+      const stNum = Number(el.dataset.tlStepStunned);
+      if (!state.exLoop.timeline.stepOverrides) state.exLoop.timeline.stepOverrides = {};
+      if (!state.exLoop.timeline.stepOverrides[stNum]) state.exLoop.timeline.stepOverrides[stNum] = {};
+      if (el.value === '') {
+        delete state.exLoop.timeline.stepOverrides[stNum].stunnedEnemies;
+      } else {
+        const raidEc = Math.max(1, Math.min(5, Number(state.raid?.enemies) || 5));
+        state.exLoop.timeline.stepOverrides[stNum].stunnedEnemies = Math.max(0, Math.min(raidEc, Math.floor(Number(el.value) || 0)));
+      }
+      render();
       return;
     }
     if (el.dataset.tlZero) {

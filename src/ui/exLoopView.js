@@ -231,6 +231,15 @@ export function renderExLoopPage(ctx) {
   const steady = analyzeSteadyLoop(dbIndex, team, loopCfg, evalBase, state.raid);
 
   const tl = loopCfg.timeline;
+  const raidEnemiesNow = Math.max(1, Math.min(5, Number(state.raid?.enemies) || 5));
+  const globalStunnedNow =
+    tl.stunnedEnemies !== undefined && tl.stunnedEnemies !== '' && tl.stunnedEnemies !== null
+      ? Math.max(0, Math.min(raidEnemiesNow, Math.floor(Number(tl.stunnedEnemies) || 0)))
+      : raidEnemiesNow;
+  const steadyStunnedNow =
+    loopCfg.steady?.stunnedEnemies !== undefined && loopCfg.steady?.stunnedEnemies !== '' && loopCfg.steady?.stunnedEnemies !== null
+      ? Math.max(0, Math.min(raidEnemiesNow, Math.floor(Number(loopCfg.steady.stunnedEnemies) || 0)))
+      : globalStunnedNow;
   const allSisters = dbIndex.db.sisters || [];
   const teamOptions = state.teams
     .map((t, idx) => `<option value="${idx}" ${idx === state.activeTeamIndex ? 'selected' : ''}>${esc(t.name)}</option>`)
@@ -351,6 +360,18 @@ export function renderExLoopPage(ctx) {
           </div>`;
           })()
         : '';
+      const bonusCounterRowHtml = m.bonusProcSpec
+        ? (() => {
+            const bs = m.bonusProcSpec;
+            const manualBonusVal = m.initBonusProcs != null ? Math.max(0, Math.min(bs.max, m.initBonusProcs)) : '';
+            return `<div class="ex-mcard-row" style="font-size:11px;justify-content:space-between;gap:4px">
+            <span style="color:var(--gold);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0" title="${esc(bs.tip)}">✨ ${esc(bs.label)}</span>
+            <label class="mono text-muted" style="display:inline-flex;align-items:center;gap:2px;flex-shrink:0" title="${esc(bs.tip)}">
+              <input type="number" min="0" max="${bs.max}" placeholder="0" class="num-xs" style="width:36px;padding:1px 3px;font-size:11px" data-exm-init-bonus-procs="${i}" data-max-bonus-procs="${bs.max}" value="${manualBonusVal}">/${bs.max}
+            </label>
+          </div>`;
+          })()
+        : '';
 
       const isRushAdvCard = memberIsRushAdvList[i];
       const isShieldOnlyAdvCard = !isRushAdvCard && memberIsShieldAdvList[i];
@@ -401,6 +422,7 @@ export function renderExLoopPage(ctx) {
         ${sisBadges}
         ${awakeRow}
         ${counterRow}
+        ${bonusCounterRowHtml}
         <div class="ex-mcard-row ex-mcard-act-row">
           <select class="sel-sm" style="padding:3px 18px 3px 6px;font-size:11.5px;background-position:right 5px center;background-size:10px 10px" data-tl-defact="${i}" title="默认施放动作（同步排轴）">${actOpts}</select>
           <label class="ex-initpos-lbl" title="开局距 ACT 行动线的剩余 CT 格数：&#10;• 留空（自动）= 按下方「起跑」方式（PERFECT/GOOD/OK/NONE）自动计算开局站位&#10;• 填 0 = 开局立刻在 ACT 行动线出手&#10;• 填 1 = 推进 1CT 后出手（填相同数字的角色将在开局合击）"><span>初距CT</span><input type="number" min="0" max="30" placeholder="自动" class="num-xs ex-initpos-inp" data-tl-initpos="${i}" value="${tl.initPositions?.[i] ?? ''}"></label>
@@ -719,6 +741,9 @@ export function renderExLoopPage(ctx) {
                     : '未触发击晕（不触发自退1CT与吸EX；点击「未晕」可单步开启）'
                 );
               }
+              if (a.usesStunnedCostReduce && a.stunnedEnemiesUsed != null) {
+                tipParts.push(`已晕敌数取值: ${a.stunnedEnemiesUsed}/${raidEnemiesNow} 体`);
+              }
               if (a.notesEvents?.length) tipParts.push(`拉条: ${a.notesEvents.map((e) => `${e.to} ${e.from}→${e.after}`).join('、')}`);
               const uAfter = st.uniqueStateAfter?.[si];
               if (uAfter) {
@@ -809,10 +834,14 @@ export function renderExLoopPage(ctx) {
                 : isRandRet
                 ? `退${a.returnCt}(${a.returnCtMin}~${a.returnCtMax})`
                 : `退${a.returnCt}`;
+              const stunCntTagHtml =
+                a.usesStunnedCostReduce && a.stunnedEnemiesUsed != null
+                  ? ` · 晕${a.stunnedEnemiesUsed}敌`
+                  : '';
               const subHtml = showDetails
                 ? isUnisonWaitAct
                   ? `<div class="ex-cell-sub">${subReturnTxt}</div>`
-                  : `<div class="ex-cell-sub">${a.spent ? `-${a.spent}` : ''}${a.gain + a.skGain ? ` +${a.gain + a.skGain}` : ''} · ${subReturnTxt}</div>`
+                  : `<div class="ex-cell-sub">${a.spent ? `-${a.spent}` : ''}${a.gain + a.skGain ? ` +${a.gain + a.skGain}` : ''} · ${subReturnTxt}${stunCntTagHtml}</div>`
                 : '';
 
               return `<td class="ex-cell-act ${actKindCls}" title="${esc(tipParts.join(' | '))}">
@@ -973,6 +1002,21 @@ export function renderExLoopPage(ctx) {
         (st.reAdventCharges || []).forEach((cnt, idx) => {
           if (cnt > 0) statusTags.push(`<span class="badge badge-green" style="font-size:10px;padding:0 4px" title="${esc(members[idx]?.char || '')} 再臨剩余${cnt}次">再×${cnt}</span>`);
         });
+        const stepOvr = tl.stepOverrides?.[st.step] || {};
+        const stepStunOvr =
+          stepOvr.stunnedEnemies !== undefined && stepOvr.stunnedEnemies !== '' && stepOvr.stunnedEnemies !== null
+            ? Math.max(0, Math.min(raidEnemiesNow, Math.floor(Number(stepOvr.stunnedEnemies) || 0)))
+            : '';
+        const hasStepStunSkill = (st.actions || []).some((a) => a.usesStunnedCostReduce);
+        if (hasStepStunSkill || stepStunOvr !== '') {
+          const stOpts = [
+            `<option value="" ${stepStunOvr === '' ? 'selected' : ''}>晕${globalStunnedNow}(全局)</option>`,
+            ...Array.from({ length: raidEnemiesNow + 1 }, (_, n) => `<option value="${n}" ${stepStunOvr === n ? 'selected' : ''}>本步晕${n}</option>`),
+          ].join('');
+          statusTags.push(
+            `<select class="sel-sm" style="padding:1px 14px 1px 4px;font-size:10px;width:auto" data-tl-step-stunned="${st.step}" title="本步已晕敌人数（独立覆写；留「全局」跟随顶栏「已晕」设置，影响本步眩晕人数减费）">${stOpts}</select>`
+          );
+        }
         if (shortWarn.length > 0) {
           statusTags.push(`<span class="badge badge-red" style="font-size:10px;padding:0 4px;cursor:help" title="${esc(shortWarn.join('\n'))}">⚠️</span>`);
         }
@@ -1170,7 +1214,8 @@ export function renderExLoopPage(ctx) {
                   </select></label>`
                 : ''
             }
-            <label title="当前敌人数（与伤害页/削盾页全站双向同步；同时限制 メルエル《極光》EX2+ 等按眩晕敌数减费的上限）">敌数<select class="sel-sm" style="padding:2px 18px 2px 5px;font-size:11px" data-raid="enemies">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${(Number(state.raid?.enemies) || 5) === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+            <label title="当前敌人数（与伤害页/削盾页全站双向同步；同时限制按已晕敌数减费的上限）">敌数<select class="sel-sm" style="padding:2px 18px 2px 5px;font-size:11px" data-raid="enemies">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${raidEnemiesNow === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+            <label title="当前已处于眩晕状态的敌人数（0~场上敌人数，实时排轴与稳态快检共用；影响 ソフィア【幽灵】/ジュエリー【花嫁】/メルエル《極光》EX2+ 等按已晕敌数减费；与「默认破晕(本步击晕)」为独立条件）">已晕<select class="sel-sm" id="sel-tl-stunned-enemies" style="padding:2px 18px 2px 5px;font-size:11px" data-tl-stunned="1">${Array.from({ length: raidEnemiesNow + 1 }, (_, n) => `<option value="${n}" ${globalStunnedNow === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
             <label style="display:inline-flex;align-items:center;gap:3px" title="默认假定破韧技能击晕敌人（如 メルエル《極光》/蘭美/アルテ EX1 触发退1CT与吸EX）；取消则默认不击晕，也可直接在具体步数的技能格点击「未晕/晕·退1」单步切换"><input type="checkbox" data-tl-bool="assumeStunBreak" ${tl.assumeStunBreak ? 'checked' : ''}>默认破晕</label>
             <label style="display:inline-flex;align-items:center;gap:3px" title="总力战规则：非有利单位的普攻与EX攻击不提供 RUSH，合击本身提供 +1 RUSH 且是否计数由合击领队是否有利决定（仅按主属性与种族判定；副属性与神属性仅影响总力战削盾，不影响 0RUSH）"><input type="checkbox" data-tl-bool="raidAdvRushOnly" ${tl.raidAdvRushOnly ? 'checked' : ''}>总力非有利0R</label>
             <label style="display:inline-flex;align-items:center;gap:3px"><input type="checkbox" data-tl-bool="autoDowngradeOnLowEx" ${tl.autoDowngradeOnLowEx !== false ? 'checked' : ''}>不足降普</label>
@@ -1393,6 +1438,7 @@ export function renderExLoopPage(ctx) {
           <div class="toolbar" style="gap:6px;font-size:12px">
             <label>RUSH<input type="number" id="inp-steady-rush" min="0" max="999" class="num-xs" style="width:52px" data-steady="steadyRush" value="${loopCfg.steady.steadyRush ?? 100}"></label>
             <label>间隔<input type="number" min="1" max="10" class="num-xs" style="width:42px" data-steady="ctInterval" value="${loopCfg.steady.ctInterval}">CT</label>
+            <label title="当前已处于眩晕状态的敌人数（0~场上敌人数，与实时排轴共用；影响 ソフィア/ジュエリー/メルエル《極光》等按已晕敌数减费）">已晕<select class="sel-sm" id="sel-steady-stunned-enemies" style="padding:2px 18px 2px 5px;font-size:11px" data-tl-stunned="1">${Array.from({ length: raidEnemiesNow + 1 }, (_, n) => `<option value="${n}" ${steadyStunnedNow === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
             <label>Sister<select class="sel-sm" data-steady="sisterActiveMode">
               <option value="auto" ${(loopCfg.steady.sisterActiveMode || 'auto') === 'auto' ? 'selected' : ''}>按真实充能摊算</option>
               <option value="every_cycle" ${loopCfg.steady.sisterActiveMode === 'every_cycle' ? 'selected' : ''}>每周期1次</option>

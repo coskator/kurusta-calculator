@@ -2,7 +2,7 @@
 import { ACC_ATTR_COUNT_CARDS, APP_AUTHOR, APP_AUTHOR_HANDLE, APP_VERSION, ATTACK_TYPES, ATTRIBUTES, BELONGINGS, DATA_DATE, GROWTH_TIER_KEYS, PROFESSIONS, RACES, formatAccessoryStatTags, getEffectiveStar, getStarAbilitySpec, resolveCardStarAbility, resolveCardTierStats } from '../engine/constants.js';
 import { CHANGELOG_ENTRIES, CHANGELOG_KINDS } from '../changelog.js';
 import { parseSubAttrGrants, resolveSkillHealSpec } from '../engine/damageEngine.js';
-import { evaluateRaid, evaluateRaidScore, getExecutableRaidActionsForCard, getRowActingSlotIndices, isRaidSlotAdvantage, normalizeShieldLen, resolveRaidTimelinePlan } from '../engine/raidEngine.js';
+import { evaluateRaid, evaluateRaidScore, getExecutableRaidActionsForCard, getRowActingSlotIndices, isRaidSlotAdvantage, normalizeShieldLen, resolveRaidRowLeaderSlot, resolveRaidTimelinePlan } from '../engine/raidEngine.js';
 import { parseSisterLoopSpec, simulateTimeline } from '../engine/exLoopEngine.js';
 
 function esc(s) {
@@ -60,6 +60,20 @@ export function renderRaidPage(ctx) {
         ? `提示：EX 排轴止于 T${mapped.lastTimelineCt ?? 0}，尚未覆盖到盾后 1CT（T${mapped.windowEndCt}），可在 EX 循环增加步数或调短盾长`
         : ''
       : '';
+  const nameFreq = new Map();
+  for (const s of slots) {
+    if (s?.validCard && s.char) nameFreq.set(s.char, (nameFreq.get(s.char) || 0) + 1);
+  }
+  const fmtSlotLeaderLabel = (ci) => {
+    const s = slots[ci];
+    if (!s?.validCard) return '';
+    const dup = (nameFreq.get(s.char) || 0) >= 2 && s.face;
+    return `${CIRCLED[ci]}${s.char}${dup ? `（${s.face}）` : ''}`;
+  };
+  const anchorFallbackWarn =
+    linkEx && mapped?.anchorFallback
+      ? `第 ${mapped.requestedAnchorStep} 步暂不可用（当前排轴仅 ${tlStepCount} 步），当前按第 #${mapped.anchorStepNum ?? '-'} 步结算（扩回步数后自动恢复）`
+      : '';
   const bulkChoice = raid.bulkLeaderChoice ?? '__auto_adv__';
   const bulkLeaderOpts = [
     `<option value="__auto_adv__" ${bulkChoice === '__auto_adv__' ? 'selected' : ''}>⭐ 自动优先有利角色（全行）</option>`,
@@ -67,7 +81,7 @@ export function renderRaidPage(ctx) {
       .map((s, ci) => {
         if (!s.validCard) return '';
         const isAdv = isRaidSlotAdvantage(s, raid.subAttr?.[ci], raid.adv1, raid.adv2);
-        return `<option value="${ci}" ${String(bulkChoice) === String(ci) ? 'selected' : ''}>${CIRCLED[ci]}${esc(s.char)}${isAdv ? ' ★有利' : ''}</option>`;
+        return `<option value="${ci}" ${String(bulkChoice) === String(ci) ? 'selected' : ''}>${esc(fmtSlotLeaderLabel(ci))}${isAdv ? ' ★有利' : ''}</option>`;
       })
       .filter(Boolean),
   ].join('');
@@ -110,31 +124,30 @@ export function renderRaidPage(ctx) {
       // Filter leader selector strictly to units acting on this CT!
       let leaderCellHtml = '<span class="text-muted">—</span>';
       if (actingSlots.length > 0) {
+        const actingSet = new Set(actingSlots);
+        const resolvedLeadIdx = resolveRaidRowLeaderSlot(rowData, slots, actingSet);
         if (linkEx) {
-          const curLeadIdx = actingSlots.find((ci) => slots[ci].char === rowData.leader) ?? actingSlots[0];
+          const curLeadIdx = resolvedLeadIdx >= 0 ? resolvedLeadIdx : actingSlots[0];
           if (actingSlots.length >= 2 && rowData.sourceStep != null) {
             leaderCellHtml = `<select class="sel-sm" data-raid-ex-leader="${rowData.sourceStep}" title="仅列出当 CT 行动的单位；修改同步更新 EX 循环该步领队">
               ${actingSlots
                 .map((ci) => {
                   const isAdv = isRaidSlotAdvantage(slots[ci], raid.subAttr?.[ci], raid.adv1, raid.adv2, rowData, ci);
-                  return `<option value="${ci}" ${ci === curLeadIdx ? 'selected' : ''}>${CIRCLED[ci]}${esc(slots[ci].char)}${isAdv ? '★' : ''}</option>`;
+                  return `<option value="${ci}" ${ci === curLeadIdx ? 'selected' : ''}>${esc(fmtSlotLeaderLabel(ci))}${isAdv ? '★' : ''}</option>`;
                 })
                 .join('')}
             </select>`;
           } else {
             const isAdv = isRaidSlotAdvantage(slots[curLeadIdx], raid.subAttr?.[curLeadIdx], raid.adv1, raid.adv2, rowData, curLeadIdx);
-            leaderCellHtml = `<span style="font-size:12px">${CIRCLED[curLeadIdx]}${esc(slots[curLeadIdx].char)}${isAdv ? '<span class="text-gold">★</span>' : ''}</span>`;
+            leaderCellHtml = `<span style="font-size:12px">${esc(fmtSlotLeaderLabel(curLeadIdx))}${isAdv ? '<span class="text-gold">★</span>' : ''}</span>`;
           }
         } else {
-          const actingLeaderMatch = actingSlots.some((ci) => slots[ci].char === rowData.leader);
-          const curVal = actingLeaderMatch ? rowData.leader : '';
-          leaderCellHtml = `<select class="sel-sm" data-raid-leader="${r.index}" title="仅显示当 CT 有行动的单位">
-            <option value="" ${!curVal ? 'selected' : ''}>—</option>
+          leaderCellHtml = `<select class="sel-sm" data-raid-leader="${r.index}" title="仅显示当 CT 有行动的单位（按槽位精确区分同名不同卡面）">
+            <option value="" ${resolvedLeadIdx < 0 ? 'selected' : ''}>—</option>
             ${actingSlots
               .map((ci) => {
-                const nm = slots[ci].char;
                 const isAdv = isRaidSlotAdvantage(slots[ci], raid.subAttr?.[ci], raid.adv1, raid.adv2);
-                return `<option value="${esc(nm)}" ${nm === curVal ? 'selected' : ''}>${CIRCLED[ci]}${esc(nm)}${isAdv ? '★' : ''}</option>`;
+                return `<option value="${ci}" ${ci === resolvedLeadIdx ? 'selected' : ''}>${esc(fmtSlotLeaderLabel(ci))}${isAdv ? '★' : ''}</option>`;
               })
               .join('')}
           </select>`;
@@ -230,8 +243,9 @@ export function renderRaidPage(ctx) {
                 </label>
                 <label title="${anchorMode === 'start' ? `留空=默认以 EX 循环第 #1 步对齐盾前 1CT；也可指定任意步号` : `留空=默认以 EX 循环最后一动(#${tlStepCount})对齐盾后 1CT；也可指定任意步号`}">
                   ${anchorMode === 'start' ? '盾前1CT步号' : '盾后1CT步号'}:
-                  <input type="number" id="inp-raid-anchor-step" min="1" max="${Math.max(1, tlStepCount)}" placeholder="${anchorMode === 'start' ? '首步#1' : `末步#${tlStepCount}`}" class="num-xs" style="width:86px;text-align:center" data-raid-opt="anchorStep" value="${raid.anchorStep ?? ''}">
-                </label>`
+                  <input type="number" id="inp-raid-anchor-step" min="1" max="80" placeholder="${anchorMode === 'start' ? '首步#1' : `末步#${tlStepCount}`}" class="num-xs" style="width:86px;text-align:center" data-raid-opt="anchorStep" value="${raid.anchorStep ?? ''}">
+                </label>
+                ${anchorFallbackWarn ? `<span class="badge badge-amber" id="badge-raid-anchor-fallback" style="font-size:11px" title="${esc(anchorFallbackWarn)}">⚠️ 第${mapped.requestedAnchorStep}步暂不可用，当前用#${mapped.anchorStepNum ?? '-'}</span>` : ''}`
               : `<span class="badge">总轴长 ${neededSteps}CT（${windowBreakdown} · 手动模式）</span>`
           }
         </div>
@@ -250,6 +264,7 @@ export function renderRaidPage(ctx) {
         linkEx
           ? `<div class="toolbar" style="gap:8px;font-size:12px">
               <span class="badge badge-blue">总窗口 ${neededSteps}CT（${windowBreakdown}）· #${mapped?.anchorStepNum ?? '-'}(T${mapped?.anchorCt ?? '-'}) → ${anchorMode === 'start' ? '盾前1CT' : '盾后1CT'} · T${mapped?.windowStartCt ?? '-'}～T${mapped?.windowEndCt ?? '-'}（命中 ${mapped?.mappedCount || 0} 行动CT）</span>
+              ${anchorFallbackWarn ? `<span class="badge badge-amber">${esc(anchorFallbackWarn)}</span>` : ''}
               ${coverageWarn ? `<span class="badge badge-amber">${esc(coverageWarn)}</span>` : ''}
             </div>`
           : ''

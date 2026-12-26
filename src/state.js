@@ -691,6 +691,7 @@ export function createDefaultLoopConfig() {
       startAwake: false,   // 开局即处于觉醒/固有状态（用于跳过暖机直接测试觉醒态）
       initAwakeGauge: '',  // 开局固有槽初始值（留空=0，填满 maxGauge 自动视为开局觉醒）
       initCounter: '',     // 开局专属计数初始值（晴餅/爆裂LV/天啓LV/輪廻LV/妄想LV/渇望LV/威光/制圧/崩壊/累加已施放数等；留空=随「初始计数拉满」自动）
+      initBonusProcs: '',  // 双计数卡副计数（如 リィベル|書を照らす光 1战限3回 RUSH×2 历史触发数，与 EX1 已用数分离保存）
       exInitOverride: '',
       equipExInit: '',     // Blank = auto (Wiki accessory EX); number = manual override
       exUpOverride: '',
@@ -775,7 +776,7 @@ export function createDefaultRaidState() {
     shield1Len: 10,   // 一盾削盾轴长（1~10 CT，默认满盾 10CT；提前破盾可调短）
     shield2Len: 10,   // r3 二盾削盾轴长（1~10 CT，默认满盾 10CT；提前破盾可调短）
     subAttr: ['', '', '', '', ''],
-    rows: Array.from({ length: 23 }, () => ({ leader: '', actions: ['', '', '', '', ''] })),
+    rows: Array.from({ length: 23 }, () => ({ leader: '', leaderSlot: null, actions: ['', '', '', '', ''] })),
   };
 }
 
@@ -1298,20 +1299,9 @@ function sanitizeMergedState(def, merged, rawSrc = null) {
   out.extraHitsMigrationVersion = 3;
   reconcileLegacyExtraHitsNotice(out);
 
-  // One-time migration: update legacy unmodified Raid Score default actionCount (20 -> 70)
-  if (rawSrc && Number(rawSrc.scoreActionDefaultVersion || 0) < 1) {
-    if (out.score && Number(out.score.actionCount) === 20) {
-      out.score.actionCount = 70;
-    }
-    for (let ti = 0; ti < out.teams.length; ti++) {
-      const wsScore = out.teams[ti]?.workspace?.score;
-      if (wsScore && Number(wsScore.actionCount) === 20) {
-        wsScore.actionCount = 70;
-      }
-    }
-    captureActiveTeamWorkspace(out);
-  }
-  out.scoreActionDefaultVersion = 1;
+  // Preserve legacy Raid Score actionCount on import (do not silently overwrite user-entered 20 -> 70;
+  // newly created teams default to 70 via createEmptyScore()).
+  out.scoreActionDefaultVersion = 2;
 
   return out;
 }
@@ -1610,13 +1600,26 @@ export function reorderTeamSlots(state, newOrder) {
     if (Array.isArray(state.skillSpecial.subAttrManual)) state.skillSpecial.subAttrManual = permArr(state.skillSpecial.subAttrManual);
   }
 
-  // 5. Total War Raid sub-attributes & manual row actions
+  // 5. Total War Raid sub-attributes, manual row actions & slot-indexed leaders
   if (state.raid) {
     if (Array.isArray(state.raid.subAttr)) state.raid.subAttr = permArr(state.raid.subAttr);
+    if (state.raid.bulkLeaderChoice != null && state.raid.bulkLeaderChoice !== '__auto_adv__') {
+      const oldBulk = Number(state.raid.bulkLeaderChoice);
+      if (Number.isInteger(oldBulk) && oldBulk >= 0 && oldBulk < 5) {
+        state.raid.bulkLeaderChoice = String(oldToNew[oldBulk]);
+      }
+    }
     if (Array.isArray(state.raid.rows)) {
       for (const row of state.raid.rows) {
-        if (row && Array.isArray(row.actions) && row.actions.length >= 5) {
+        if (!row) continue;
+        if (Array.isArray(row.actions) && row.actions.length >= 5) {
           row.actions = permArr(row.actions);
+        }
+        if (row.leaderSlot !== '' && row.leaderSlot !== null && row.leaderSlot !== undefined) {
+          const oldLs = Number(row.leaderSlot);
+          if (Number.isInteger(oldLs) && oldLs >= 0 && oldLs < 5) {
+            row.leaderSlot = oldToNew[oldLs];
+          }
         }
       }
     }

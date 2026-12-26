@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { ACC_ATTR_COUNT_CARDS, DEFAULT_ARMOR_STATS, DEFAULT_WEAPON_STATS, STAR_UNIQUE_ABILITIES, computePreBattleStats, countAccessoryAttrBonus, evalSisterBaseAtkForSlot, formatSisterBaseAtkBadge, getAvailableNormalEnchants, getDefaultEnchantsForProfession, getOverEnchantsForProfession, parseSisterBaseAtkSpec, resolveCardStarAbility, resolveCardTierStats, resolveMemberEnchants, resolveMemberEquipment } from '../src/engine/constants.js';
 import { buildDbIndex, calcAutoRaidMechCut, calcHitMask, evaluateDamage, evaluateTimelineDamage, isKnownAttackRange, isSlotRaidAdvantage, parseSubAttrGrants, resolveEffectDurationMeta, resolveSkillHealSpec, resolveSubAttrGrantTargets } from '../src/engine/damageEngine.js';
-import { applyBulkRaidLeader, buildRaidRowsFromTimeline, evaluateRaid, evaluateRaidScore, getActiveRaidRowIndices, getExecutableRaidActionsForCard, getRowActingSlotIndices, resolveRaidTimelinePlan } from '../src/engine/raidEngine.js';
+import { applyBulkRaidLeader, buildRaidRowsFromTimeline, evaluateRaid, evaluateRaidScore, getActiveRaidRowIndices, getExecutableRaidActionsForCard, getRowActingSlotIndices, resolveRaidRowLeaderSlot, resolveRaidTimelinePlan } from '../src/engine/raidEngine.js';
 import { createDefaultState, createEmptyNormalEnchants, createEmptyTeam, detectEnemyCountConflicts, exportBackupJson, hydrateMemberEnchantsFromCard, importBackupJson, moveTeamSlot, reconcileLegacyExtraHitsNotice, reconcileSyncedSkillRecordsWithTeam, resetActiveTeamWorkspace, resetAllCardEnchantsToDefault, resetCardEnchantsToDefault, resolveEnemyCountConflicts, setCardEnchants, switchActiveTeam, syncAllTeamsCardEnchants, upgradeLegacyCardEnchants, validateV3StateStructure } from '../src/state.js';
 import {
   SISTER_CHARGE_EX,
@@ -23,6 +23,8 @@ import {
   calcEffectiveExUp,
   calcSkillExCostDetailed,
   calcUnisonExBonus,
+  getMemberBonusProcSpec,
+  getMemberCounterSpec,
   parseSisterLoopSpec,
   parseUniqueStateSpec,
   simulateTimeline,
@@ -9691,26 +9693,27 @@ test('Full count-limited mechanics audit: Rio vanish/crystal, Summer Rio Star Re
   assert.equal(erdCrit3?.contrib, 40, 'Erdeliese 4th EX2 (manual initCounter=3) drops to +40% crit damage');
 });
 
-test('Raid score default actionCount=70 (with legacy 20->70 migration) & EX step Star Crystal buffer snapshots', () => {
+test('Raid score default actionCount=70 (preserving legacy backup actionCount=20) & EX step Star Crystal buffer snapshots', () => {
   // 1. Default Raid score actionCount is 70
   const def = createDefaultState();
   assert.equal(def.score.actionCount, 70, 'Fresh default Raid score actionCount is 70');
 
-  // 2. Legacy pre-migration save with unmodified actionCount=20 upgrades to 70, while custom values (e.g. 42) stay untouched
-  const legacyEnv = JSON.parse(exportBackupJson(def));
-  delete legacyEnv.state.scoreActionDefaultVersion;
-  legacyEnv.state.score.actionCount = 20;
-  legacyEnv.state.teams[0].workspace = { score: { actionCount: 20 } };
-  legacyEnv.state.teams[1].workspace = { score: { actionCount: 42 } };
-  const imported = importBackupJson(JSON.stringify(legacyEnv), createDefaultState()).state;
-  assert.equal(imported.score.actionCount, 70, 'Legacy unmodified actionCount=20 migrates to 70');
-  assert.equal(imported.teams[1].workspace.score.actionCount, 42, 'Custom actionCount=42 is preserved during migration');
+  // 2. Legacy pre-migration save with user-entered actionCount=20 (or 19/21/42/70) MUST preserve exact original value
+  for (const cnt of [19, 20, 21, 42, 70]) {
+    const legacyEnv = JSON.parse(exportBackupJson(def));
+    delete legacyEnv.state.scoreActionDefaultVersion;
+    legacyEnv.state.score.actionCount = cnt;
+    legacyEnv.state.teams[0].workspace = { score: { actionCount: cnt } };
+    const imported = importBackupJson(JSON.stringify(legacyEnv), createDefaultState()).state;
+    assert.equal(imported.score.actionCount, cnt, `Legacy backup actionCount=${cnt} is preserved without silent rewrite`);
+    assert.equal(imported.teams[0].workspace.score.actionCount, cnt, `Legacy team workspace actionCount=${cnt} is preserved`);
+  }
 
-  // 3. Explicit user actionCount=20 after migration (scoreActionDefaultVersion >= 1) is preserved
+  // 3. Explicit user actionCount=20 on current schema is preserved
   const explicitEnv = JSON.parse(exportBackupJson(def));
   explicitEnv.state.score.actionCount = 20;
   const importedExplicit = importBackupJson(JSON.stringify(explicitEnv), createDefaultState()).state;
-  assert.equal(importedExplicit.score.actionCount, 20, 'Post-migration explicit actionCount=20 is preserved');
+  assert.equal(importedExplicit.score.actionCount, 20, 'Current schema explicit actionCount=20 is preserved');
 
   // 4. Star Crystal EX buffer snapshots on timeline steps & summary (before/after & consumption)
   const rioTeam = {
@@ -11314,5 +11317,226 @@ test('v3.2.8 deep audit: reactive Rumble Trigger exclusion, RushDouble gates/tar
     assert.equal(resFail.evaluatedRecords[0].slots[0].contrib, 0, 'evalFormationPrereqText rejects 光属性かつサポートタイプの味方が2体以上 when <2 slots satisfy both');
   } finally {
     dbIndex.skillByKey.delete(synthKey);
+  }
+});
+
+test('v3.2.9 Codex review-328 fixes (01 same-name raid leader, 02/03 stealth duration/solo/steady, 04 partial stun, 05 Jig sync, 07 Libelle dual counter, 08 anchor fallback)', () => {
+  const noEnch = { enchantType: '无', enchantVal: 0, normalEnchants: [{ type: '无', val: 0 }, { type: '无', val: 0 }, { type: '无', val: 0 }] };
+
+  // 01. Same-name different-face Raid leader (slot 0 闇 vs slot 1 水) — linked, manual, bulk leader & slot swap
+  for (const [adv, leadSlot, expUni] of [
+    ['水', 0, 50],
+    ['水', 1, 500],
+    ['闇', 0, 500],
+    ['闇', 1, 50],
+  ]) {
+    const s01 = createDefaultState();
+    s01.teams[0].members[0] = { char: 'フィオナ', face: '流星の姫君', tier: 'C3', ...noEnch };       // 闇
+    s01.teams[0].members[1] = { char: 'フィオナ', face: '渚の星徒会長', tier: 'C3', ...noEnch };     // 水
+    s01.teams[0].members[2] = { char: 'アナ', face: 'ソルヴアーチャー', tier: 'C3', ...noEnch };
+    s01.raid.adv1 = adv;
+    s01.raid.adv2 = '';
+    s01.exLoop.timeline.steps = 5;
+    s01.exLoop.timeline.initPositions = [1, 1, 0, 0, 0];
+    s01.exLoop.timeline.defaultActions = ['普攻', '普攻', '普攻', '普攻', '普攻'];
+    s01.exLoop.timeline.stepOverrides = { 2: { leader: leadSlot } };
+    const tl01 = simulateTimeline(dbIndex, s01.teams[0], s01.exLoop, evaluateDamage(dbIndex, s01), s01.raid);
+    const dmg01 = evaluateDamage(dbIndex, s01);
+    const map01 = buildRaidRowsFromTimeline(dbIndex, tl01, 'r1', 1, { anchorMode: 'start' });
+    assert.equal(map01.rows[1].leaderSlot, leadSlot, `01 mapped leaderSlot preserves slot ${leadSlot}`);
+    const rr01 = evaluateRaid(dbIndex, dmg01, { ...s01.raid, rows: map01.rows }).rows[1];
+    assert.equal(rr01.unisonCut, expUni, `01 adv=${adv} leaderSlot=${leadSlot} unisonCut=${expUni}`);
+  }
+  // 01B. Manual raid leaderSlot survives moveTeamSlot swap & bulk leader sets leaderSlot
+  {
+    const sSwap = createDefaultState();
+    sSwap.teams[0].members[0] = { char: 'フィオナ', face: '流星の姫君', tier: 'C3', ...noEnch };   // 闇
+    sSwap.teams[0].members[1] = { char: 'フィオナ', face: '渚の星徒会長', tier: 'C3', ...noEnch }; // 水
+    sSwap.raid.linkExLoop = false;
+    sSwap.raid.adv1 = '水';
+    sSwap.raid.rows[1] = { leader: 'フィオナ', leaderSlot: 1, actions: ['普通攻击', '普通攻击', '', '', ''] };
+    const beforeSwap = evaluateRaid(dbIndex, evaluateDamage(dbIndex, sSwap), sSwap.raid).rows[1];
+    assert.equal(beforeSwap.unisonCut, 500, '01B manual leaderSlot=1 (Water Fiona) gets 500 unison cut');
+    moveTeamSlot(sSwap, 1, 0);
+    assert.equal(sSwap.raid.rows[1].leaderSlot, 0, '01B moveTeamSlot remaps leaderSlot 1->0');
+    const afterSwap = evaluateRaid(dbIndex, evaluateDamage(dbIndex, sSwap), sSwap.raid).rows[1];
+    assert.equal(afterSwap.unisonCut, 500, '01B after swap, Water Fiona at slot 0 still gets 500 unison cut');
+    const bulkRes = applyBulkRaidLeader({
+      choice: '1',
+      slots: evaluateDamage(dbIndex, sSwap).partyMeta.slots,
+      raidState: sSwap.raid,
+      exTimelineState: sSwap.exLoop.timeline,
+      mapped: null,
+      dbIndex,
+    });
+    assert.equal(bulkRes.updatedCount, 1);
+    assert.equal(sSwap.raid.rows[1].leaderSlot, 1, '01B applyBulkRaidLeader writes explicit leaderSlot=1');
+    assert.equal(evaluateRaid(dbIndex, evaluateDamage(dbIndex, sSwap), sSwap.raid).rows[1].unisonCut, 50, '01B Dark Fiona at slot 1 gets 50 unison cut');
+  }
+
+  // 02. Live timeline stealth: solo-party restriction + exact 40CT expiry boundary (T39 active, T40/T41 expired)
+  {
+    const makeFoxState = (withAlly) => {
+      const s = createDefaultState();
+      s.teams[0].members[0] = { char: 'シズル', face: '元気溌剌狐古忍者', tier: 'C3', ...noEnch };
+      if (withAlly) s.teams[0].members[1] = { char: 'アルテ', face: '天才美少女藝術家', tier: 'C3', ...noEnch };
+      s.exLoop.timeStopReady = false;
+      s.exLoop.members[0].limitBreakReducePct = 0;
+      s.exLoop.timeline.steps = 4;
+      s.exLoop.timeline.initExOverride = 400;
+      s.exLoop.timeline.fohActive = false;
+      s.exLoop.timeline.initPositions = withAlly ? [0, 30, 0, 0, 0] : [0, 0, 0, 0, 0];
+      s.exLoop.timeline.defaultActions = ['EX2', '普攻', '普攻', '普攻', '普攻'];
+      return s;
+    };
+    // Solo party: stealth never activates -> Step 2 EX2 does not grant -20 -> Step 3 EX2 stays 200 (not 180)
+    const sSolo = makeFoxState(false);
+    sSolo.exLoop.members[0].extraExUpBuff = 300;
+    sSolo.exLoop.timeline.stepOverrides = { 1: { actions: { 0: 'EX1' }, returnCt: { 0: 10 } }, 2: { returnCt: { 0: 10 } } };
+    const tlSolo = simulateTimeline(dbIndex, sSolo.teams[0], sSolo.exLoop, evaluateDamage(dbIndex, sSolo), sSolo.raid);
+    assert.equal(tlSolo.steps[2].actions[0].spent, 200, '02 solo Shizuru cannot gain stealth -> Step 3 EX2 stays 200');
+
+    // Exact 40CT boundary with 2-member party: T0 EX1 grants 40CT stealth
+    for (const [tEx2, expNextSpent] of [
+      [39, 180], // T39: remainingCt = 40 - 39 = 1 > 0 -> stealth active -> -20 banked
+      [40, 200], // T40: remainingCt = 40 - 40 = 0 -> stealth expired -> no -20
+      [41, 200], // T41: remainingCt = 0 -> stealth expired -> no -20
+    ]) {
+      const sB = makeFoxState(true);
+      sB.exLoop.showStepCt = true;
+      sB.exLoop.members[0].extraExUpBuff = 300;
+      sB.exLoop.timeline.initPositions = [0, 99, 0, 0, 0];
+      sB.exLoop.timeline.stepOverrides = {
+        1: { actions: { 0: 'EX1' }, returnCt: { 0: 20 } },
+        2: { actions: { 0: '普攻' }, returnCt: { 0: tEx2 - 20 } },
+        3: { actions: { 0: 'EX2' }, returnCt: { 0: 10 } },
+        4: { actions: { 0: 'EX2' } },
+      };
+      const tlB = simulateTimeline(dbIndex, sB.teams[0], sB.exLoop, evaluateDamage(dbIndex, sB), sB.raid);
+      assert.equal(tlB.steps[2].totalCt, tEx2, `02 boundary cast occurs exactly at T${tEx2}`);
+      assert.equal(tlB.steps[3].actions[0].spent, expNextSpent, `02 Shizuru EX2 at T${tEx2} -> next EX2 spent=${expNextSpent}`);
+    }
+  }
+
+  // 03. Steady mode beat-by-beat stealth consumption matches live timeline for EX1->EX2->EX2 & EX1->EX2->EX2->EX2
+  {
+    for (const [seq, expSpents] of [
+      [['EX1', 'EX2'], [70, 180]],
+      [['EX1', 'EX2', 'EX2'], [90, 180, 160]],
+      [['EX1', 'EX2', 'EX2', 'EX2'], [90, 180, 160, 180]],
+    ]) {
+      const sSt = createDefaultState();
+      sSt.teams[0].members[0] = { char: 'シズル', face: '元気溌剌狐古忍者', tier: 'C3', ...noEnch };
+      sSt.teams[0].members[1] = { char: 'アルテ', face: '天才美少女藝術家', tier: 'C3', ...noEnch };
+      sSt.exLoop.timeStopReady = true;
+      sSt.exLoop.steady.ctInterval = 5;
+      sSt.exLoop.steady.beats = seq.map((act, bi) => ({
+        name: `B${bi + 1}`,
+        actions: [{ slotIdx: 0, action: act }, { slotIdx: 1, action: '普攻' }],
+      }));
+      const stRes = analyzeSteadyLoop(dbIndex, sSt.teams[0], sSt.exLoop, evaluateDamage(dbIndex, sSt), sSt.raid);
+      assert.deepEqual(stRes.beats.map((b) => b.spent), expSpents, `03 steady ${seq.join(',')} spent matches ${expSpents.join(',')}`);
+    }
+  }
+
+  // 04. Partial stunnedEnemies (global & per-step override) + usesStunnedCostReduce metadata on ソフィア & ジュエリー
+  {
+    const sStun = createDefaultState();
+    sStun.teams[0].members[0] = { char: 'ジュエリー', face: '日傘の花嫁探偵', tier: 'C3', ...noEnch };
+    sStun.raid.enemies = 2;
+    sStun.damage.enemyCount = 2;
+    sStun.exLoop.timeStopReady = true;
+    sStun.exLoop.members[0].limitBreakReducePct = 0;
+    sStun.exLoop.members[0].extraExUpBuff = 300;
+    sStun.exLoop.timeline.steps = 3;
+    sStun.exLoop.timeline.initExOverride = 400;
+    sStun.exLoop.timeline.stunnedEnemies = 1; // global 1 stunned (<2) -> Step 2 pays full 200
+    sStun.exLoop.timeline.initPositions = [1, 0, 0, 0, 0];
+    sStun.exLoop.timeline.defaultActions = ['EX2', '普攻', '普攻', '普攻', '普攻'];
+    sStun.exLoop.timeline.stepOverrides = { 2: { stunnedEnemies: 2 }, 3: { actions: { 0: 'EX1' } } }; // Step 2 overridden to 2 stunned -> Step 3 EX1 gets -20 (100->80)!
+    const tlStun = simulateTimeline(dbIndex, sStun.teams[0], sStun.exLoop, evaluateDamage(dbIndex, sStun), sStun.raid);
+    assert.equal(tlStun.steps[0].actions[0].usesStunnedCostReduce, true, '04 ジュエリー EX2 flags usesStunnedCostReduce');
+    assert.equal(tlStun.steps[0].actions[0].stunnedEnemiesUsed, 1, '04 Step 1 uses global stunnedEnemies=1');
+    assert.equal(tlStun.steps[1].actions[0].spent, 200, '04 Step 2 pays full 200 (Step 1 had only 1 stunned)');
+    assert.equal(tlStun.steps[1].actions[0].stunnedEnemiesUsed, 2, '04 Step 2 uses per-step override stunnedEnemies=2');
+    assert.equal(tlStun.steps[2].actions[0].spent, 80, '04 Step 3 EX1 consumes -20 from Step 2 (100->80)');
+  }
+
+  // 05. ジグ|竜焔の魔剣騎士 EX2+ crit damage (20% * transitions, max 60%) syncs accurately to manual skill records
+  {
+    for (const priorTrans of [0, 1, 2, 3]) {
+      const sJig = createDefaultState();
+      sJig.teams[0].members[0] = { char: 'ジグ', face: '竜焔の魔剣騎士', tier: 'C3' };
+      hydrateMemberEnchantsFromCard(sJig, sJig.teams[0].members[0], dbIndex.cardByKey.get('ジグ|竜焔の魔剣騎士'));
+      sJig.exLoop.members[0].initCounter = priorTrans;
+      sJig.exLoop.timeline.steps = 4;
+      sJig.exLoop.timeline.initExOverride = 400;
+      sJig.exLoop.timeline.initPositions = [0, 0, 0, 0, 0];
+      sJig.exLoop.timeline.defaultActions = ['EX2', '普攻', '普攻', '普攻', '普攻'];
+      sJig.exLoop.timeline.raidAdvRushOnly = false;
+      const tlJig = simulateTimeline(dbIndex, sJig.teams[0], sJig.exLoop, evaluateDamage(dbIndex, sJig), sJig.raid);
+      const ex2PlusStep = tlJig.steps.find((st) => st.actions[0]?.executed === 'EX2+');
+      assert.ok(ex2PlusStep, `05 Jig priorTrans=${priorTrans} reaches EX2+`);
+      const liveDmg = evaluateTimelineDamage(dbIndex, sJig, tlJig, ex2PlusStep.step, { includeStepSummaries: false });
+      const synced = buildSyncedSkillRecords(dbIndex, tlJig, sJig.skillRecords, 30, ex2PlusStep.step, sJig.damage);
+      const sMan = structuredClone(sJig);
+      sMan.skillRecords = synced.records;
+      sMan.damage.sourceMode = 'manual';
+      synced.damageSnapshot.slots.forEach((v, j) => Object.assign(sMan.damage.slots[j], v));
+      Object.assign(sMan.damage.unison, { leader: synced.damageSnapshot.unisonLeader, rush: synced.damageSnapshot.unisonRush });
+      const manDmg = evaluateDamage(dbIndex, sMan);
+      assert.equal(manDmg.charResults[0].critPct, liveDmg.charResults[0].critPct, `05 Jig priorTrans=${priorTrans} manual critPct matches live`);
+      assert.equal(manDmg.totals.skillExp, liveDmg.totals.skillExp, `05 Jig priorTrans=${priorTrans} manual skillExp matches live`);
+    }
+  }
+
+  // 07. リィベル|書を照らす光 separates primary initCounter (prior EX1 uses -> 5 vs 8 hits) from secondary initBonusProcs (3x RUSH×2 cap)
+  {
+    const libCard = dbIndex.cardByKey.get('リィベル|書を照らす光');
+    const libSkills = dbIndex.skillsByCard.get(libCard.key) || [];
+    const primarySpec = getMemberCounterSpec(libCard, libSkills, 'C3');
+    const bonusSpec = getMemberBonusProcSpec(libCard, libSkills, 'C3');
+    assert.equal(primarySpec?.kind, 'self_ex1_uses', '07 Light Libelle primary counter is self_ex1_uses');
+    assert.equal(bonusSpec?.kind, 'awake_bonus_procs', '07 Light Libelle secondary counter is awake_bonus_procs');
+    assert.equal(bonusSpec?.effectKind, 'enter_rush_double', '07 Light Libelle secondary counter tracks enter_rush_double');
+
+    const runLibelleEx1 = (priorEx1, priorProcs = 0) => {
+      const sL = createDefaultState();
+      sL.teams[0].members[0] = { char: 'リィベル', face: '書を照らす光', tier: 'C3', ...noEnch };
+      sL.exLoop.maxInitCounters = false;
+      sL.exLoop.members[0].initCounter = priorEx1;
+      sL.exLoop.members[0].initBonusProcs = priorProcs;
+      sL.exLoop.timeline.steps = 3;
+      sL.exLoop.timeline.initExOverride = 400;
+      sL.exLoop.timeline.initPositions = [0, 0, 0, 0, 0];
+      sL.exLoop.timeline.defaultActions = ['EX1', '普攻', '普攻', '普攻', '普攻'];
+      const tlL = simulateTimeline(dbIndex, sL.teams[0], sL.exLoop, evaluateDamage(dbIndex, sL), sL.raid);
+      return [1, 2, 3].map((stNum) => evaluateTimelineDamage(dbIndex, sL, tlL, stNum, { includeStepSummaries: false }).charResults[0].skillHits);
+    };
+    assert.deepEqual(runLibelleEx1(0), [5, 5, 8], '07 Libelle priorEx1=0 -> hits [5, 5, 8]');
+    assert.deepEqual(runLibelleEx1(1), [5, 8, 8], '07 Libelle priorEx1=1 -> hits [5, 8, 8]');
+    assert.deepEqual(runLibelleEx1(2), [8, 8, 8], '07 Libelle priorEx1=2 (legacy backup) -> hits [8, 8, 8]');
+  }
+
+  // 08. Raid anchorStep out-of-bounds reports anchorFallback=true while preserving requestedAnchorStep, and recovers when expanded
+  {
+    const s08 = createDefaultState();
+    s08.teams[0].members[0] = { char: 'フィオナ', face: '流星の姫君', tier: 'C3', ...noEnch };
+    s08.exLoop.timeline.steps = 5;
+    s08.exLoop.timeline.initPositions = [0, 0, 0, 0, 0];
+    const tl5 = simulateTimeline(dbIndex, s08.teams[0], s08.exLoop, evaluateDamage(dbIndex, s08), s08.raid);
+    const mapStart = buildRaidRowsFromTimeline(dbIndex, tl5, 'r1', 12, { anchorMode: 'start' });
+    assert.equal(mapStart.anchorFallback, true, '08 start mode flags anchorFallback when step 12 > 5');
+    assert.equal(mapStart.requestedAnchorStep, 12);
+    assert.equal(mapStart.anchorStepNum, 1, '08 start mode falls back to step #1');
+    const mapEnd = buildRaidRowsFromTimeline(dbIndex, tl5, 'r1', 12, { anchorMode: 'end' });
+    assert.equal(mapEnd.anchorFallback, true, '08 end mode flags anchorFallback when step 12 > 5');
+    assert.equal(mapEnd.anchorStepNum, 5, '08 end mode falls back to step #5');
+
+    s08.exLoop.timeline.steps = 16;
+    const tl16 = simulateTimeline(dbIndex, s08.teams[0], s08.exLoop, evaluateDamage(dbIndex, s08), s08.raid);
+    const mapRecovered = buildRaidRowsFromTimeline(dbIndex, tl16, 'r1', 12, { anchorMode: 'start' });
+    assert.equal(mapRecovered.anchorFallback, false, '08 expanding back to 16 clears anchorFallback');
+    assert.equal(mapRecovered.anchorStepNum, 12, '08 expanding back to 16 restores step #12');
   }
 });
