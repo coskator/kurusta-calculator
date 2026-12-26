@@ -1170,9 +1170,14 @@ function evaluateDynamicEffectParams(skillObj, eff, slotIndex, partyMeta, damage
       value = 100 + healCnt * 50;
       refDefault = 1;
     }
-    // シスター|イクシリオン【チョコ】|アクティブ: ATK150%+スタンしている敵の数×30%アップ(15CT)
+    // シスター|イクシリオン【チョコ】|アクティブ: 神族/水 ATK150%+スタンしている敵の数×30%アップ(15CT)
     if (title === 'イクシリオン【チョコ】' && eff.slot === 1) {
-      const stunnedCnt = Math.max(0, Math.min(5, Number(damageState.enemyCount) || 5));
+      if (!condition) condition = '神族/水';
+      const rawStun =
+        damageState.castStunnedEnemies != null
+          ? Number(damageState.castStunnedEnemies)
+          : Number(damageState.enemyCount) || 5;
+      const stunnedCnt = Math.max(0, Math.min(5, Number.isFinite(rawStun) ? rawStun : 5));
       value = 150 + stunnedCnt * 30;
       refDefault = 1;
     }
@@ -1230,7 +1235,11 @@ function evaluateDynamicEffectParams(skillObj, eff, slotIndex, partyMeta, damage
     }
     // シスター|メルエル【極光】|アクティブ: 神族/魔族 ATK 150% -> stunned enemies >= 3: 250%; slot 2 暴伤+10% also 神族/魔族
     if (title === 'メルエル【極光】' && eff.slot === 1) {
-      const stunnedCnt = Math.max(0, Math.min(5, Number(damageState.enemyCount) || 5));
+      const rawStun =
+        damageState.castStunnedEnemies != null
+          ? Number(damageState.castStunnedEnemies)
+          : Number(damageState.enemyCount) || 5;
+      const stunnedCnt = Math.max(0, Math.min(5, Number.isFinite(rawStun) ? rawStun : 5));
       value = stunnedCnt >= 3 ? 250 : 150;
     }
     if (title === 'メルエル【極光】' && eff.slot === 2 && !condition) {
@@ -1384,9 +1393,16 @@ function evaluateDynamicEffectParams(skillObj, eff, slotIndex, partyMeta, damage
       condition = '光/打撃';
     }
     // - ヒトリ|はにかみチシャ猫 EX1 (右1 stealth + ATK100%) & EX2 (自己/右1 stealth + 暴伤50%)
-    if (title === 'はにかみチシャ猫' && !condition) {
-      if (baseSkill === 'EX1' && eff.slot === 1) condition = '右1';
-      if (baseSkill === 'EX2' && eff.slot === 3) condition = '自己/右1';
+    //   Kurusta stealth rule: cannot activate when party has only 1 valid member!
+    if (title === 'はにかみチシャ猫') {
+      const validPartyCnt = partyMeta.slots.filter((sl) => sl.validCard).length;
+      if ((baseSkill === 'EX1' && eff.slot === 1) || (baseSkill === 'EX2' && eff.slot === 3)) {
+        if (validPartyCnt < 2 && !damageState.isTimelineMode) {
+          value = 0;
+        } else if (!condition) {
+          condition = baseSkill === 'EX1' ? '右1' : '自己/右1';
+        }
+      }
     }
     // - Charge-gated EX effects: ヘレナ|輝きは白波 EX2/2+ #3 暴伤, リア|トロピカルミエル EX2 #4 暴伤, アルテ|天才美少女 EX2/2+ #2 易伤
     if (partyMeta.autoPrereqOn !== false) {
@@ -1708,19 +1724,22 @@ function evaluateDynamicSkillRate(skillObj, partyMeta, damageState, dbIndex) {
   if (skillObj.skill === baseSkill) {
     const stronger = dbIndex.skillByKey.get(`${skillObj.key}（强化）`);
     if (stronger && stronger.rate !== rate) {
-      const first = (skillObj.fullText || '').split('/')[0];
+      const clauses = (skillObj.fullText || '').split('/');
+      const first = clauses.find((cl) => cl.includes('ダメージ')) || clauses[0] || '';
       const mRush = first.match(/ラッシュ(\d+)以上/);
       const mUni = first.match(/自身を含む(?:味方)?(\d+)体以上ユニゾン/);
       const mExGauge = first.match(/EXゲージが(\d+)以上の状態で使用した時/);
       const mEx1Min = first.match(/自身のEXスキル1の使用が(\d+)回目以降の時/);
       const mEx2Max = first.match(/自身のEXスキル2の使用が(\d+)回目以下の時/);
+      const mSubAttr = first.match(/サブ属性が付与されている味方が(\d+)体以上の時/);
       let triggered = false;
       if (mRush) triggered = casterRush >= Number(mRush[1]);
       else if (mUni) triggered = casterActive && partyMeta.unisonCount >= Number(mUni[1]);
       else if (mExGauge && damageState.castExBefore != null) triggered = Number(damageState.castExBefore) >= Number(mExGauge[1]);
       else if (mEx1Min && damageState.castSelfEx1Uses != null) triggered = Number(damageState.castSelfEx1Uses) >= Number(mEx1Min[1]);
       else if (mEx2Max && damageState.castSelfEx2Uses != null) triggered = Number(damageState.castSelfEx2Uses) <= Number(mEx2Max[1]);
-      else if (first.includes('自身がチャージ状態の時') && damageState.isTimelineMode) triggered = casterCharged;
+      else if (mSubAttr) triggered = partyMeta.slots.filter((sl) => sl.validCard && Boolean(sl.effectiveSubAttr)).length >= Number(mSubAttr[1]);
+      else if (first.includes('チャージ状態の時') && damageState.isTimelineMode) triggered = casterCharged;
       else if (first.includes('フルオーバーヒール状態') && damageState.isTimelineMode) triggered = fohNow;
       else if (first.includes('スタン状態の相手の場合') && damageState.isTimelineMode) triggered = casterStunOn;
       else if (title === 'サマーエクラエル') triggered = casterActive && partyMeta.unisonDistinctMainAttrs >= 3;
@@ -1808,6 +1827,10 @@ export function resolveAutoExtraHits(skillObj, ctx = {}) {
   if (skillObj.title === '円環の守護天使' && String(skillObj.skill || '').startsWith('EX1') && ctx.reincarnationLv != null) {
     const lv = Math.max(0, Number(ctx.reincarnationLv) || 0);
     return lv >= 2 ? 5 : lv >= 1 ? 2 : 0;
+  }
+  // リーナ|ズタズタシスター base EX2: チャージ状態の時 300%×8 -> 330%×10 (+2 hits & +2 RUSH!)
+  if (skillObj.title === 'ズタズタシスター' && skillObj.skill === 'EX2' && ctx.wasCharged) {
+    return (skillObj.extraHitsDefault || 0) + 2;
   }
   let extra = skillObj.extraHitsDefault || 0;
   const first = String(skillObj.fullText || '').split('/')[0];
@@ -3253,6 +3276,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
     castDelusionLv: extra?.castDelusionLv ?? null,
     castCravingLv: extra?.castCravingLv ?? null,
     castEnemyStatusCounts: extra?.castEnemyStatusCounts ?? null,
+    castStunnedEnemies: extra?.castStunnedEnemies ?? null,
     slots: (dmg.slots || []).map((ds, idx) => ({
       ...ds,
       rush: castRush,
@@ -3356,8 +3380,10 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
       castDelusionLv = null,
       castCravingLv = null,
       castEnemyStatusCounts = null,
+      castStunnedEnemies = null,
       castHpPct = null,
       targetSlotIndices = null,
+      stealthAlliesAtCast = null,
     } = meta;
 
     const liveHpAtCast = castHpPct != null ? Number(castHpPct) : tlFohDefault ? 300 : 100;
@@ -3385,6 +3411,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
           castDelusionLv,
           castCravingLv,
           castEnemyStatusCounts,
+          castStunnedEnemies,
           castOverheal: liveOhAtCast,
         })
       );
@@ -3496,8 +3523,14 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
         Array.isArray(targetSlotIndices) && eff.slot === 1 &&
         ((sk.name === 'シスター' && sk.title === 'ここあ' && sk.skill === 'アクティブ') ||
           (sk.key === 'ネーゼマイン《悪戯》|アビストリガー|EX1' && effType === '暴伤'));
-      const appliesTo = useCastTargets
-        ? castPartyMeta.slots.map((s) => Boolean(s.validCard && targetSlotIndices.includes(s.index)))
+      // ヒトリ|はにかみチシャ猫 EX1 #1 (ATK) & EX2 #3 (暴伤): apply to actual stealth allies at cast time
+      const useStealthTargets =
+        Array.isArray(stealthAlliesAtCast) &&
+        sk.title === 'はにかみチシャ猫' &&
+        ((sk.skill === 'EX1' && eff.slot === 1) || (sk.skill === 'EX2' && eff.slot === 3));
+      const explicitTargets = useCastTargets ? targetSlotIndices : useStealthTargets ? stealthAlliesAtCast : null;
+      const appliesTo = explicitTargets
+        ? castPartyMeta.slots.map((s) => Boolean(s.validCard && explicitTargets.includes(s.index)))
         : castPartyMeta.slots.map((s) =>
             s.validCard
               ? checkConditionAppliesToSlot(cond, s, casterSlotIndices, castPartyMeta, effType, {
@@ -3509,12 +3542,20 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
                 })
               : false
           );
-      const resolvedCondLabel = useCastTargets
-        ? targetSlotIndices
+      const resolvedCondLabel = explicitTargets
+        ? explicitTargets
             .filter((ti) => castPartyMeta.slots[ti]?.validCard)
             .map((ti) => castPartyMeta.slots[ti].char)
             .join('/') || '无匹配'
         : formatConditionShortLabel(cond, effType);
+
+      // Reactive barrier-hit ATK buff (クーシェン|空神メイド化計画 EX2 #1): does NOT trigger immediately on cast (0% until barrier hit; 30CT when triggered)
+      const isReactiveBarrierBuff = sk.title === '空神メイド化計画' && sk.skill === 'EX2' && eff.slot === 1;
+      if (isReactiveBarrierBuff) {
+        contrib = 0;
+        alive = false;
+        remainingCt = 0;
+      }
 
       if (isAutoSister) {
         summarySlots.push({
@@ -3531,7 +3572,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
         });
       }
 
-      if (contrib !== 0) {
+      if (contrib !== 0 || isReactiveBarrierBuff) {
         const instObj = {
           groupKey: `${sk.key}#${eff.slot}`,
           skillKey: sk.key,
@@ -3550,7 +3591,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
           appliesTo,
           durationKind: durMeta.kind,
           durationCt: durMeta.durationCt,
-          durationLabel: forcedDurationLabel || durMeta.label,
+          durationLabel: isReactiveBarrierBuff ? `${durMeta.durationCt}CT(护盾被削触发)` : forcedDurationLabel || durMeta.label,
           remainingCt,
           alive,
           aliveForSlot,
@@ -3558,6 +3599,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
           rawCondition: cond,
           isFixedOne: effType === '标记' || effType === '别枠乘算' || effType === '属性计数',
           isAutoSister,
+          isReactivePending: isReactiveBarrierBuff,
         };
         buffInstances.push(instObj);
         // モネ|水着サンタ！？ EX1: 150% -> 225% (+75% bonus) for ディフェンス targets within 自己/右1
@@ -3679,23 +3721,52 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
     }
   }
 
+  // Sister イレーナ【Xmas】 active: enhance surviving ATK buff layers (+30% value & +30% remaining CT, once per layer)
+  const applyIrenaXmasEnhancement = (triggerStep, triggerCt, triggerOrdPos) => {
+    for (const b of buffInstances) {
+      if (b.type !== '加攻' || b.isAutoSister || b.irenaXmasEnhanced || b.isReactivePending) continue;
+      if (b.durationKind !== 'ct' || !(b.durationCt > 0)) continue;
+      if (b.contrib === 0 || !b.appliesTo?.some(Boolean)) continue;
+      if (b.step > triggerStep) continue;
+      if (b.step === triggerStep && b.orderPos > triggerOrdPos) continue;
+      const elapsedAtTrigger = triggerCt - b.castCt;
+      const remAtTrigger = b.durationCt - elapsedAtTrigger;
+      if (remAtTrigger <= 0) continue;
+      const addCt = Math.round(remAtTrigger * 0.3);
+      const nextDurCt = b.durationCt + addCt;
+      const nextRemCt = Math.max(0, nextDurCt - (evalCt - b.castCt));
+      b.irenaXmasEnhanced = true;
+      b.durationCt = nextDurCt;
+      b.durationLabel = `${nextDurCt}CT(+30%)`;
+      b.remainingCt = nextRemCt;
+      b.alive = nextRemCt > 0;
+      b.value = Math.round(((Number(b.value) || 0) + 30) * 10000) / 10000;
+      b.contrib = Math.round(((Number(b.contrib) || 0) + 30) * 10000) / 10000;
+    }
+  };
+
   for (let si = 0; si <= evalIdx; si++) {
     const st = steps[si];
     if (st.isWaitStep && !st.isUnisonWaitStep) continue;
 
     // Pre-action Sister triggers (including Sister ここあ triggered on a Unison command step!)
     for (const ev of (st.sisterEvents || []).filter((e) => e.phase === 'pre')) {
+      const ordPos = ev.triggerOrderPos != null ? ev.triggerOrderPos : -1;
+      if (ev.name === 'イレーナ【Xmas】') {
+        applyIrenaXmasEnhancement(st.step, st.totalCt, ordPos);
+        continue;
+      }
       const sk = dbIndex.skillByKey.get(`シスター|${ev.name}|アクティブ`);
       if (!sk) continue;
       const seq = (sisTriggerSeqByName.get(ev.name) || 0) + 1;
       sisTriggerSeqByName.set(ev.name, seq);
-      const ordPos = ev.triggerOrderPos != null ? ev.triggerOrderPos : -1;
       pushSkillEffectsAsInstances(sk, {
         phase: 'pre',
         step: st.step,
         castCt: st.totalCt,
         orderPos: ordPos,
         castRush: ev.rushAtTrigger != null ? ev.rushAtTrigger : st.rushBefore ?? 0,
+        castStunnedEnemies: ev.stunnedEnemiesAtTrigger != null ? ev.stunnedEnemiesAtTrigger : null,
         sourceLabel: `Sister主动 · ${ev.name}`,
         casterSlotIndices: [],
         castSeqNum: seq,
@@ -3774,6 +3845,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
         castSeqNum: seq,
         castPartyMeta: liveCastMeta,
         targetSlotIndices: a.backmostCritTargets,
+        stealthAlliesAtCast: Array.isArray(a.stealthAlliesAtCast) ? a.stealthAlliesAtCast : null,
         healDriveAtCast: Boolean(a.healDriveActiveAtCast),
         castExBefore: a.exBeforeAction != null ? a.exBeforeAction : st.exBefore,
         castSelfEx1Uses: castEx1BySlot[a.slotIdx],
@@ -3887,18 +3959,23 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
 
     // Post-action & post-unison Sister active triggers
     for (const ev of (st.sisterEvents || []).filter((e) => e.phase !== 'pre')) {
+      const phaseStr = ev.phase || 'post';
+      const ordPos = ev.triggerOrderPos != null ? ev.triggerOrderPos : (st.execOrder?.length ?? 0);
+      if (ev.name === 'イレーナ【Xmas】') {
+        applyIrenaXmasEnhancement(st.step, st.totalCt, ordPos);
+        continue;
+      }
       const sk = dbIndex.skillByKey.get(`シスター|${ev.name}|アクティブ`);
       if (!sk) continue;
       const seq = (sisTriggerSeqByName.get(ev.name) || 0) + 1;
       sisTriggerSeqByName.set(ev.name, seq);
-      const phaseStr = ev.phase || 'post';
-      const ordPos = ev.triggerOrderPos != null ? ev.triggerOrderPos : (st.execOrder?.length ?? 0);
       pushSkillEffectsAsInstances(sk, {
         phase: phaseStr,
         step: st.step,
         castCt: st.totalCt,
         orderPos: ordPos,
         castRush: ev.rushAtTrigger != null ? ev.rushAtTrigger : st.rushAfter ?? 0,
+        castStunnedEnemies: ev.stunnedEnemiesAtTrigger != null ? ev.stunnedEnemiesAtTrigger : null,
         sourceLabel: `Sister主动 · ${ev.name}`,
         casterSlotIndices: [],
         castSeqNum: seq,

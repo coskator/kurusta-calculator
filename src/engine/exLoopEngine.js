@@ -2375,9 +2375,48 @@ function isKnockbackSkill(sk) {
   );
 }
 
-function isAtkBuffSkill(sk) {
+function isAtkBuffSkill(sk, runtimeCtx = null) {
   if (!sk) return false;
-  if (sk.effects && sk.effects.some((e) => e.type === '加攻')) return true;
+  const atkEffs = (sk.effects || []).filter((e) => e.type === '加攻' && (Number(e.value) || 0) > 0);
+  if (atkEffs.length > 0) {
+    if (!runtimeCtx) return true;
+    const validMembers = (runtimeCtx.members || []).filter((m) => m?.valid);
+    for (const e of atkEffs) {
+      // Reactive barrier-hit ATK buff (クーシェン|空神メイド化計画 EX2 #1) does not apply immediately on EX cast
+      if (sk.title === '空神メイド化計画' && sk.skill === 'EX2' && e.slot === 1) continue;
+      if (!evalStructuredDebuffEffectGate(sk, e, runtimeCtx)) continue;
+      // ヒトリ|はにかみチシャ猫 EX1: requires >=1 actual stealth ally after priority stealth grant
+      if (sk.title === 'はにかみチシャ猫' && sk.skill === 'EX1' && e.slot === 1) {
+        if (Array.isArray(runtimeCtx.stealthAlliesAtCast) && runtimeCtx.stealthAlliesAtCast.length === 0) continue;
+      }
+      // Verify at least 1 valid party member matches target condition (strip @G/@R/@FOH/@OH/@CHG/@ALL gate tags)
+      const rawCond = String(e.condition || '');
+      const targetPart = rawCond
+        .split('/')
+        .map((t) => t.trim())
+        .filter((t) => t && !t.startsWith('@') && t !== '全');
+      if (targetPart.length > 0 && validMembers.length > 0) {
+        const casterIdx = runtimeCtx.casterIdx ?? -1;
+        const anyHit = validMembers.some((m) => {
+          const slotIdx = (runtimeCtx.members || []).indexOf(m);
+          return targetPart.some((tag) => {
+            if (tag === '自己' || tag === '自身') return slotIdx === casterIdx;
+            if (tag === '左1') return casterIdx >= 0 && slotIdx === casterIdx - 1;
+            if (tag === '右1') return casterIdx >= 0 && slotIdx === casterIdx + 1;
+            if (tag === '左右1') return casterIdx >= 0 && Math.abs(slotIdx - casterIdx) === 1;
+            if (tag === '左2') return casterIdx >= 0 && slotIdx < casterIdx && slotIdx >= casterIdx - 2;
+            if (tag === '右2') return casterIdx >= 0 && slotIdx > casterIdx && slotIdx <= casterIdx + 2;
+            if (tag === '味方' || tag === '全') return true;
+            return memberMatchesSingleTag(m, tag);
+          });
+        });
+        if (!anyHit) continue;
+      }
+      return true;
+    }
+    return false;
+  }
+  if (sk.title === '空神メイド化計画' && sk.skill === 'EX2') return false;
   return /ATKを?[^/。\n]*アップ/.test(sk.fullText || '');
 }
 
@@ -2640,6 +2679,7 @@ function simulateSteadyExCostReduceByBeat(beats, members, dbIndex, ctInterval, c
   const warmupCycles = Math.min(20, Math.ceil(60 / cycleCt) + 2);
   const totalPasses = warmupCycles + 1;
   const beatCostBuffs = beats.map(() => [null, null, null, null, null]);
+  const beatStealthAtAction = beats.map(() => [null, null, null, null, null]);
   const positionCostCaveatsSet = new Set();
 
   const rush = ctx?.rush ?? 100;
@@ -2722,6 +2762,9 @@ function simulateSteadyExCostReduceByBeat(beats, members, dbIndex, ctInterval, c
           const sTgts = resolveLoopTargets(sg.target, si, members, dummyPos, activeIndices, { stealth: stealthFlags });
           for (const ti of sTgts) grantSteadyStealth(ti, sg.durationCt || 40);
         }
+        if (isRecordPass) {
+          beatStealthAtAction[bi][si] = [...stealthFlags];
+        }
 
         // Grant new exCostReduce buffs AFTER cast (so self "next EX" never applies to this same cast)
         for (const er of sk.loop.exCostReduce || []) {
@@ -2771,7 +2814,7 @@ function simulateSteadyExCostReduceByBeat(beats, members, dbIndex, ctInterval, c
       }
     }
   }
-  return { beatCostBuffs, positionCostCaveats: [...positionCostCaveatsSet] };
+  return { beatCostBuffs, beatStealthAtAction, positionCostCaveats: [...positionCostCaveatsSet] };
 }
 
 /**
@@ -3462,32 +3505,12 @@ export function analyzeSteadyLoop(dbIndex, team, loopConfig, damageEval = null, 
     dbIndex,
     steadyChargeCtx
   );
-  // Pre-scan steady-cycle stealth grants (requires >=2 party members) so stealth_allies pulls resolve accurately in steady mode
-  const steadyStealth = [false, false, false, false, false];
-  const preDummyPos = [1, 2, 3, 4, 5];
-  if (validIndices.length >= 2) {
-    for (const b of beats) {
-      const bActive = b.actions.map((a) => a.slotIdx);
-      for (const a of b.actions || []) {
-        const m = members[a.slotIdx];
-        if (!m?.valid || a.action === '普攻' || a.action === '蓄力' || a.action === 'Unison') continue;
-        const sk = dbIndex.skillByKey.get(`${m.cardKey}|${a.action}`);
-        if (!sk?.loop) continue;
-        if (sk.loop.grantsStealth) steadyStealth[a.slotIdx] = true;
-        for (const sg of sk.loop.stealthGrant || []) {
-          const sTgts = resolveLoopTargets(sg.target, a.slotIdx, members, preDummyPos, bActive, { stealth: steadyStealth });
-          for (const ti of sTgts) steadyStealth[ti] = true;
-        }
-      }
-    }
-  }
   const steadyInitCounters = resolveSlotInitialCounters(members, loopConfig);
-  const { beatCostBuffs, positionCostCaveats } = simulateSteadyExCostReduceByBeat(beats, members, dbIndex, ctInterval, {
+  const { beatCostBuffs, beatStealthAtAction, positionCostCaveats } = simulateSteadyExCostReduceByBeat(beats, members, dbIndex, ctInterval, {
     rush: steadyRush,
     fohActive: fohActive || steadyHealDriveOn,
     raidEnemies,
     stunnedEnemies,
-    steadyStealth,
     beatCasterCharged,
     initCounters: steadyInitCounters.perSlot,
   });
@@ -3909,7 +3932,7 @@ export function analyzeSteadyLoop(dbIndex, team, loopConfig, damageEval = null, 
                 overhealActive: fohActive || steadyHealDriveOn,
                 healDriveActive: steadyHealDriveOn,
                 wasCharged: isCasterCharged,
-                wasStealth: Boolean(steadyStealth[act.slotIdx]),
+                wasStealth: Boolean(beatStealthAtAction[beat.index]?.[act.slotIdx]?.[act.slotIdx]),
                 skillUseCount: 4,
                 assumeStunBreak: Boolean(steady.assumeStunBreak),
                 stunnedEnemies,
@@ -3943,7 +3966,8 @@ export function analyzeSteadyLoop(dbIndex, team, loopConfig, damageEval = null, 
             if (adv.gate && !evalLoopClauseGate(adv.gate, steadyAdvGateCtx)) continue;
             if (!evalNotesAdvanceExtraGate(sk, adv, steadyAdvGateCtx)) continue;
             const effTarget = adv.chargedAllAllies && isCasterCharged ? { scope: 'all_allies', filter: [] } : adv.target;
-            let tgts = resolveLoopTargets(effTarget, act.slotIdx, members, dummyPos, activeIndices, { stealth: steadyStealth });
+            const liveBeatStealth = beatStealthAtAction[beat.index]?.[act.slotIdx] || [false, false, false, false, false];
+            let tgts = resolveLoopTargets(effTarget, act.slotIdx, members, dummyPos, activeIndices, { stealth: liveBeatStealth });
             if (adv.raw && String(adv.raw).includes('サブ属性が付与されている味方')) {
               tgts = tgts.filter((ti) => Boolean(members[ti]?.subAttr));
             }
@@ -6137,6 +6161,10 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
     const posBefore = positions.map((p) => (p == null ? null : p));
     let arrived = validIndices.filter((i) => positions[i] === 0);
     const ovr = stepOverrides[step] || {};
+    const stepStunnedEnemies =
+      ovr.stunnedEnemies !== undefined && ovr.stunnedEnemies !== '' && ovr.stunnedEnemies !== null
+        ? Math.max(0, Math.min(raidEnemies, Math.floor(Number(ovr.stunnedEnemies) || 0)))
+        : stunnedEnemies;
 
     const sisterTriggeredThisStep = [false, false];
     const sisterEvents = [];
@@ -6188,6 +6216,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
           phase: 'pre',
           triggerOrderPos: -1,
           rushAtTrigger: rush,
+          stunnedEnemiesAtTrigger: stepStunnedEnemies,
           text: res.events.join(' / ') || '主动触发',
         });
       }
@@ -6371,6 +6400,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
         phase,
         triggerOrderPos: trigPos,
         rushAtTrigger: rush,
+        stunnedEnemiesAtTrigger: stepStunnedEnemies,
         targetSlots: Array.isArray(res.buffTargetSlots) ? [...res.buffTargetSlots] : null,
         text: formatSisterActiveEventText(sSpec, res.events),
       });
@@ -6617,11 +6647,6 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
     // normal attack (using the live EX gauge left by preceding actors in the unison). If preceding actors dropped
     // EX below the current actor's skill cost (e.g. 115 < 180), this actor CANNOT select the EX skill even if
     // her own normal attack would raise EX >= 180!
-    const stepStunnedEnemies =
-      ovr.stunnedEnemies !== undefined && ovr.stunnedEnemies !== '' && ovr.stunnedEnemies !== null
-        ? Math.max(0, Math.min(raidEnemies, Math.floor(Number(ovr.stunnedEnemies) || 0)))
-        : stunnedEnemies;
-
     const selectedActionMap = {};
     const unisonBlockedFallbackMap = {};
     for (const i of execOrder) {
@@ -6741,6 +6766,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
       let prioritySelfChargeGranted = false;
       const chargeGrantedTo = [];
       let backmostCritTargets = null;
+      let stealthAlliesAtCast = null;
       const wasStealthNow = stealth[i];
       let skillReturnPos = null;
       let hasOnEnemyStun = false;
@@ -6798,6 +6824,12 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
         if (executed !== '普攻' && executed !== '待機') {
           const preSk = dbIndex.skillByKey.get(`${m.cardKey}|${executed}`);
           if (preSk) {
+            if (
+              (preSk.loop.selfExReduce || []).some((sr) => sr.kind === 'stunned_enemies') ||
+              (preSk.loop.exCostReduce || []).some((er) => er.gate?.minStunnedEnemies != null)
+            ) {
+              usesStunnedCostReduce = true;
+            }
             const preAvailEx = exGauge + starCrystalEx;
             const preCost = calcSkillExCostDetailed(preSk, {
               limitBreakReducePct: m.limitBreakReducePct,
@@ -7151,6 +7183,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
                 const sTgts = resolveLoopTargets(sg.target, i, members, positions, active, { stealth });
                 for (const ti of sTgts) grantStealthTo(ti, sg.durationCt || 40);
               }
+              stealthAlliesAtCast = validIndices.filter((ti) => stealth[ti]);
               for (const grp of sk.loop.grantReturnPos || []) {
                 const tgts = resolveLoopTargets(grp.target, i, members, positions, active).filter((ti) =>
                   grp.target?.mainAttrOnly && grp.target?.filter?.length
@@ -7185,7 +7218,6 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
                 markSisterTrigger('ex1_used');
               }
               markSisterTrigger('any_ex_used', (sp) => !sp.triggerCond || memberMatchesCondition(m, sp.triggerCond));
-              if (isAtkBuffSkill(sk)) markSisterTrigger('atk_buff_ex_used');
               if (isBurnSkill(sk)) markSisterTrigger('burn_applied');
               const castEffectCtx = {
                 members,
@@ -7205,7 +7237,9 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
                 unisonCount: active.length,
                 unisonDistinctMainAttrs: new Set(active.map((ai) => members[ai]?.attribute).filter(Boolean)).size,
                 targetNotes: damageEval?.targetNotes ?? null,
+                stealthAlliesAtCast,
               };
+              if (isAtkBuffSkill(sk, castEffectCtx)) markSisterTrigger('atk_buff_ex_used');
               const didApplyAilment = isAilmentSkill(sk, castEffectCtx);
               if (didApplyAilment) {
                 markSisterTrigger('ailment_applied');
@@ -7956,6 +7990,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
         attackedWithSuperCharge: wasSuperChargedNow,
         chargeGrantedTo,
         ...(backmostCritTargets ? { backmostCritTargets } : {}),
+        ...(stealthAlliesAtCast ? { stealthAlliesAtCast } : {}),
         healDriveActiveAtCast,
         isHealEx: didCastHealEx,
         partyHpPctBeforeCast,
@@ -8829,13 +8864,44 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
     return true;
   };
 
+  // Pre-collect Sister イレーナ【Xmas】 trigger timestamps up to evalIdx so synced ATK buffs preserve +30% CT & +30% value
+  const irenaXmasTriggers = [];
+  for (let si = 0; si <= evalIdx; si++) {
+    const st = steps[si];
+    if (!st || (st.isWaitStep && !st.isUnisonWaitStep)) continue;
+    for (const ev of st.sisterEvents || []) {
+      if (ev?.name === 'イレーナ【Xmas】') {
+        irenaXmasTriggers.push({
+          step: st.step,
+          ct: st.totalCt,
+          orderPos: ev.triggerOrderPos != null ? ev.triggerOrderPos : (st.execOrder?.length ?? 0),
+        });
+      }
+    }
+  }
+  const getIrenaEnhancement = (sk, eff, castStep, castCt, castOrderPos, baseDurCt) => {
+    if (!irenaXmasTriggers.length || sk?.isSister || eff?.type !== '加攻' || !(baseDurCt > 0)) {
+      return { enhanced: false, durationCt: baseDurCt };
+    }
+    for (const trig of irenaXmasTriggers) {
+      if (trig.step < castStep) continue;
+      if (trig.step === castStep && trig.orderPos < (castOrderPos ?? 0)) continue;
+      const remAtTrig = baseDurCt - (trig.ct - castCt);
+      if (remAtTrig > 0) {
+        return { enhanced: true, durationCt: baseDurCt + Math.round(remAtTrig * 0.3) };
+      }
+    }
+    return { enhanced: false, durationCt: baseDurCt };
+  };
+
   // Exact effect-level liveness check at (evalIdx, evalStep, evalCt) matching evaluateTimelineDamage
-  const isCastEffectAlive = (sk, eff, castIdx, castStep, castCt, casterSlotIdx) => {
+  const isCastEffectAlive = (sk, eff, castIdx, castStep, castCt, casterSlotIdx, castOrderPos = 0) => {
     const casterMem = casterSlotIdx >= 0 ? members[casterSlotIdx] || null : null;
     const dm = resolveEffectDurationMeta(sk, eff, casterMem);
     const elapsed = evalCt - castCt;
     if (dm.kind === 'ct') {
-      return elapsed >= 0 && elapsed < dm.durationCt;
+      const enh = getIrenaEnhancement(sk, eff, castStep, castCt, castOrderPos, dm.durationCt);
+      return elapsed >= 0 && elapsed < enh.durationCt;
     }
     if (dm.kind === 'instant_cast' || dm.kind === 'next_unison') {
       return castStep === evalStep;
@@ -8901,6 +8967,9 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
     }
     if (title === '豪快フィッシャー' && baseSkill === 'EX2' && eff.slot === 3) {
       return rAtCast >= 30;
+    }
+    if (title === '空神メイド化計画' && baseSkill === 'EX2' && eff.slot === 1) {
+      return false; // Reactive barrier-hit ATK buff: not active immediately on cast
     }
     if (title === '月下魔弾の魔女兎' && baseSkill === 'EX1' && eff.slot === 2) {
       return (cast.selfEx1Uses || 0) >= 2;
@@ -8989,7 +9058,7 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
     for (const eff of activeEffs) {
       const aliveCasts = [];
       for (const c of casts) {
-        if (isCastEffectAlive(sk, eff, c.stepIdx, c.step, c.ct, c.slotIdx) && isCastEffectConditionMet(sk, eff, c)) {
+        if (isCastEffectAlive(sk, eff, c.stepIdx, c.step, c.ct, c.slotIdx, c.orderPos ?? 0) && isCastEffectConditionMet(sk, eff, c)) {
           aliveCasts.push(c);
         }
       }
@@ -9058,6 +9127,48 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
           const avgCrit =
             x.aliveCasts.reduce((a, c) => a + Math.min(60, Math.max(0, c.awakeTransitions || 0) * 20), 0) / x.aliveCasts.length;
           overrides[x.slot] = { ...(overrides[x.slot] || {}), val: Math.round(avgCrit * 10000) / 10000 };
+        } else if (sk.title === 'はにかみチシャ猫' && ((sk.skill === 'EX1' && x.slot === 1) || (sk.skill === 'EX2' && x.slot === 3))) {
+          const lastCast = x.aliveCasts[x.aliveCasts.length - 1];
+          if (Array.isArray(lastCast?.stealthAlliesAtCast)) {
+            const validT = lastCast.stealthAlliesAtCast.filter((ti) => members[ti]?.valid);
+            const condStr = validT.length > 0 ? validT.map((ti) => `槽${ti + 1}(${members[ti].char || ''})`).join('/') : '无匹配';
+            overrides[x.slot] = { ...(overrides[x.slot] || {}), cond: condStr };
+          }
+        }
+        // Apply Sister イレーナ【Xmas】 +30% ATK enhancement onto synced manual records for affected surviving layers
+        if (irenaXmasTriggers.length > 0 && !sk.isSister && x.eff.type === '加攻') {
+          const casterMem = x.aliveCasts[0]?.slotIdx >= 0 ? members[x.aliveCasts[0].slotIdx] || null : null;
+          const dm = resolveEffectDurationMeta(sk, x.eff, casterMem);
+          if (dm.kind === 'ct' && dm.durationCt > 0) {
+            const enhCnt = x.aliveCasts.filter(
+              (c) => getIrenaEnhancement(sk, x.eff, c.step, c.ct, c.orderPos ?? 0, dm.durationCt).enhanced
+            ).length;
+            if (enhCnt > 0) {
+              const addAvg = Math.round(((30 * enhCnt) / x.aliveCasts.length) * 10000) / 10000;
+              let baseVal = overrides[x.slot]?.val != null ? Number(overrides[x.slot].val) : Number(x.eff.value) || 0;
+              if (overrides[x.slot]?.val == null && casterMem?.starAbility?.skillEffectDeltas?.length) {
+                const baseSk = String(sk.skill || '').split('（')[0];
+                for (const d of casterMem.starAbility.skillEffectDeltas) {
+                  if (!d.deltaFrom5) continue;
+                  if (!d.skills.includes(sk.skill) && !d.skills.includes(baseSk)) continue;
+                  if (d.slots && !d.slots.includes(x.eff.slot)) continue;
+                  if (d.types && !d.types.includes(x.eff.type)) continue;
+                  baseVal = Math.max(0, Math.round((baseVal + d.deltaFrom5) * 1000) / 1000);
+                }
+              }
+              if (x.eff.refKind === 'single' || !x.eff.refKind) {
+                overrides[x.slot] = { ...(overrides[x.slot] || {}), val: Math.round((baseVal + addAvg) * 10000) / 10000 };
+              } else if (x.eff.refKind === 'team_count') {
+                const mTag = String(x.eff.caliber || '').match(/人数:([^\s·]+)/);
+                const refCnt = mTag
+                  ? members.filter((mm) => mm?.valid && memberMatchesSingleTag(mm, mTag[1])).length
+                  : 0;
+                if (refCnt > 0) {
+                  overrides[x.slot] = { ...(overrides[x.slot] || {}), val: Math.round((baseVal + addAvg / refCnt) * 10000) / 10000 };
+                }
+              }
+            }
+          }
         }
       }
     }
@@ -9071,13 +9182,15 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
     const stronger = dbIndex.skillByKey.get(strongerKey);
     if (!stronger) return sk.skill;
     const title = sk.title || '';
-    const first = String(sk.fullText || '').split('/')[0];
+    const clauses = String(sk.fullText || '').split('/');
+    const first = clauses.find((cl) => cl.includes('ダメージ')) || clauses[0] || '';
     const full = String(sk.fullText || '');
     const mRush = first.match(/ラッシュ(\d+)以上/);
     const mUni = first.match(/自身を含む(?:味方)?(\d+)体以上ユニゾン/);
     const mExGauge = (['ビーチバスター', 'ダークトレジャー'].includes(title) ? full : first).match(/EXゲージが(\d+)以上の状態で使用した時/);
     const mEx1Min = first.match(/自身のEXスキル1の使用が(\d+)回目以降の時/);
     const mEx2Max = first.match(/自身のEXスキル2の使用が(\d+)回目以下の時/);
+    const mSubAttr = first.match(/サブ属性が付与されている味方が(\d+)体以上の時/);
     const actingMembers = (stObj?.actions || []).filter((a) => a.executed !== '待機' && a.executed !== '蓄力' && a.executed !== 'Unison');
     const uniCount = actingMembers.length;
     const uniAttrs = new Set(actingMembers.map((a) => members[a.slotIdx]?.attribute).filter(Boolean)).size;
@@ -9091,6 +9204,10 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
     else if (mExGauge) upgraded = (cast.exBefore ?? 0) >= Number(mExGauge[1]);
     else if (mEx1Min) upgraded = (cast.selfEx1Uses ?? 0) >= Number(mEx1Min[1]);
     else if (mEx2Max) upgraded = (cast.selfEx2Uses ?? 0) <= Number(mEx2Max[1]);
+    else if (mSubAttr) {
+      const subCntNow = (stObj?.subAttrAfter || []).filter((sa, idx) => members[idx]?.valid && Boolean(sa || members[idx]?.subAttr)).length;
+      upgraded = subCntNow >= Number(mSubAttr[1]);
+    }
     else if (first.includes('自身がチャージ状態の時') || first.includes('チャージ状態の時')) upgraded = Boolean(cast.wasCharged);
     else if (first.includes('フルオーバーヒール状態')) upgraded = fohNow;
     else if (first.includes('スタン状態の相手の場合')) upgraded = stunOn;
@@ -9134,6 +9251,7 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
         ct: st.totalCt,
         slotIdx: -1,
         seq: list.length + 1,
+        stunnedEnemiesAtTrigger: ev.stunnedEnemiesAtTrigger != null ? ev.stunnedEnemiesAtTrigger : null,
         targetSlots: Array.isArray(ev.targetSlots) ? [...ev.targetSlots] : null,
         unisonSlotIndices: stepUniSlots,
       });
@@ -9152,6 +9270,7 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
         stepIdx: si,
         step: st.step,
         ct: st.totalCt,
+        orderPos: a.orderPos != null ? a.orderPos : 0,
         slotIdx: a.slotIdx,
         rawExecuted: a.executed,
         unisonSlotIndices: activeUnisonSlots,
@@ -9170,6 +9289,7 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
         hpPctBefore: a.partyHpPctBeforeCast != null ? a.partyHpPctBeforeCast : st.partyHpPctAfter,
         healDriveActive: Boolean(a.healDriveActiveAtCast),
         rushAtSkill: a.rushAtSkill ?? st.rushAfter ?? 0,
+        stealthAlliesAtCast: Array.isArray(a.stealthAlliesAtCast) ? [...a.stealthAlliesAtCast] : null,
       };
       const baseSk = dbIndex.skillByKey.get(`${m.cardKey}|${a.executed}`);
       // Upgrade buff-bearing EX1/EX2 (e.g. エンジュ EX1 EX>=200 暴伤 8%->10%) or repeated-use variant keys
@@ -9219,6 +9339,18 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
           }
           const avgBonus = Math.round((bonusSum / aliveCasts.length) * 10000) / 10000;
           spec.overrides = { ...(spec.overrides || {}), 2: { ...(spec.overrides?.[2] || {}), val: avgBonus } };
+        }
+      }
+      // Preserve exact trigger-time stunned enemy count for Sister イクシリオン【チョコ】 & メルエル【極光】 (15CT)
+      if (sisName === 'イクシリオン【チョコ】' || sisName === 'メルエル【極光】') {
+        const aliveCasts = casts.filter((c) => evalCt - c.ct >= 0 && evalCt - c.ct < 15 && c.stunnedEnemiesAtTrigger != null);
+        if (aliveCasts.length > 0) {
+          const sumVal = aliveCasts.reduce((acc, c) => {
+            const stN = Math.max(0, Math.min(5, Number(c.stunnedEnemiesAtTrigger) || 0));
+            return acc + (sisName === 'メルエル【極光】' ? (stN >= 3 ? 250 : 150) : 150 + stN * 30);
+          }, 0);
+          const avgVal = Math.round((sumVal / aliveCasts.length) * 10000) / 10000;
+          spec.overrides = { ...(spec.overrides || {}), 1: { ...(spec.overrides?.[1] || {}), val: avgVal } };
         }
       }
       // Preserve exact per-trigger front-2 target slot list for Sister ここあ (10CT)

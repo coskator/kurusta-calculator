@@ -1011,7 +1011,13 @@ export function bootApp(db) {
       const tlRes = simulateTimeline(dbIndex, team, state.exLoop, dmgEval, state.raid);
       const plan = resolveRaidTimelinePlan(dbIndex, dmgEval, tlRes, state.raid);
       const mapped = plan.mapped;
-      state.raid.rows = mapped.rows.map((r) => ({ leader: r.leader, leaderSlot: r.leaderSlot ?? null, actions: [...r.actions] }));
+      state.raid.rows = mapped.rows.map((r) => ({
+        leader: r.leader,
+        leaderSlot: r.leaderSlot ?? null,
+        actions: [...r.actions],
+        stepSubAttrs: Array.isArray(r.stepSubAttrs) ? [...r.stepSubAttrs] : ['', '', '', '', ''],
+        stepGodFlags: Array.isArray(r.stepGodFlags) ? [...r.stepGodFlags] : [false, false, false, false, false],
+      }));
       state.raid.linkExLoop = false;
       const lenDesc = state.raid.round === 'r3' ? `一盾${mapped.shield1Len}CT+二盾${mapped.shield2Len}CT` : `${mapped.shield1Len}CT盾`;
       showToast(`已按 ${lenDesc} 拷贝 EX 排轴（命中 ${mapped.mappedCount} 行动CT）为独立手动表`);

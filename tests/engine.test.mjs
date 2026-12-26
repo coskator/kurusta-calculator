@@ -11540,3 +11540,453 @@ test('v3.2.9 Codex review-328 fixes (01 same-name raid leader, 02/03 stealth dur
     assert.equal(mapRecovered.anchorStepNum, 12, '08 expanding back to 16 restores step #12');
   }
 });
+
+test('v3.3.0 Codex 3.2.9 re-review & skill-text audit fixes (01/03/04/07/09/10/11/12/13/14/15/16 + enhanced triggers)', () => {
+  const noEnch = {
+    enchantType: '无',
+    enchantVal: 0,
+    normalEnchants: [
+      { type: '无', val: 0 },
+      { type: '无', val: 0 },
+      { type: '无', val: 0 },
+    ],
+  };
+
+  // 01. Same-name manual Raid leaderSlot persists across team switch, backup round-trip & slot reorder
+  {
+    const s01 = createDefaultState();
+    s01.teams[0].members[0] = { char: 'フィオナ', face: '流星の姫君', tier: 'C3', ...noEnch }; // 闇 (non-adv vs 水)
+    s01.teams[0].members[1] = { char: 'フィオナ', face: '渚の星徒会長', tier: 'C3', ...noEnch }; // 水 (adv vs 水)
+    s01.raid.adv1 = '水';
+    s01.raid.adv2 = '';
+    s01.raid.linkExLoop = false;
+    s01.raid.rows[1] = {
+      leader: 'フィオナ',
+      leaderSlot: 1,
+      actions: ['普通攻击', '普通攻击', '', '', ''],
+      stepSubAttrs: ['', '', '', '', ''],
+      stepGodFlags: [false, false, false, false, false],
+    };
+    const evalR01 = (st) => evaluateRaid(dbIndex, evaluateDamage(dbIndex, st), st.raid).rows[1].cut;
+    assert.equal(evalR01(s01), 610, '01 manual leaderSlot=1 yields 610 cut');
+
+    // Switch team 0 -> 1 -> 0
+    switchActiveTeam(s01, 1);
+    switchActiveTeam(s01, 0);
+    assert.equal(s01.raid.rows[1].leaderSlot, 1, '01 leaderSlot survives team switch 0->1->0');
+    assert.equal(evalR01(s01), 610, '01 cut stays 610 after team switch');
+
+    // Export & import JSON backup round-trip
+    const json01 = exportBackupJson(s01);
+    const imp01 = importBackupJson(json01, createDefaultState());
+    assert.equal(imp01.ok, true, '01 backup import succeeds');
+    assert.equal(imp01.state.raid.rows[1].leaderSlot, 1, '01 leaderSlot survives backup export/import');
+    assert.equal(evalR01(imp01.state), 610, '01 cut stays 610 after backup import');
+
+    // Reorder slots 1 -> 0
+    moveTeamSlot(imp01.state, 1, 0);
+    assert.equal(imp01.state.raid.rows[1].leaderSlot, 0, '01 moveTeamSlot remaps leaderSlot 1->0');
+    assert.equal(evalR01(imp01.state), 610, '01 cut stays 610 after slot swap');
+  }
+
+  // 03. Steady-state beat-by-beat stealth pulls (Shizuru EX1->EX2->Hitori EX1; Mineko uncharged vs charged EX1->Hitori EX1)
+  {
+    const sSh = createDefaultState();
+    sSh.teams[0].members[0] = { char: 'シズル', face: '元気溌剌狐古忍者', tier: 'C3', ...noEnch };
+    sSh.teams[0].members[1] = { char: 'ヒトリ', face: 'はにかみチシャ猫', tier: 'C3', ...noEnch };
+    sSh.teams[0].members[2] = { char: 'フィオナ', face: '流星の姫君', tier: 'C3', ...noEnch };
+    sSh.exLoop.timeStopReady = true;
+    sSh.exLoop.steady.ctInterval = 5;
+    sSh.exLoop.steady.beats = [
+      { name: 'B1', actions: [{ slotIdx: 0, action: 'EX1' }] },
+      { name: 'B2', actions: [{ slotIdx: 0, action: 'EX2' }] },
+      { name: 'B3', actions: [{ slotIdx: 1, action: 'EX1' }] },
+      { name: 'B4', actions: [{ slotIdx: 2, action: '普攻' }] },
+    ];
+    const stSh = analyzeSteadyLoop(dbIndex, sSh.teams[0], sSh.exLoop, evaluateDamage(dbIndex, sSh), sSh.raid);
+    const b3Pulls = (stSh.beats[2].actions[0]?.notesGiven || []).map((p) => p.to);
+    assert.deepEqual(b3Pulls, [2], '03 Shizuru EX2 clears stealth so Hitori EX1 pulls only slot 2 (Fiona), NOT slot 0 (Shizuru)');
+
+    for (const charged of [false, true]) {
+      const sMi = createDefaultState();
+      sMi.teams[0].members[0] = { char: 'ミネコ', face: '星選の大怪盗', tier: 'C3', ...noEnch };
+      sMi.teams[0].members[1] = { char: 'ヒトリ', face: 'はにかみチシャ猫', tier: 'C3', ...noEnch };
+      sMi.teams[0].members[2] = { char: 'フィオナ', face: '流星の姫君', tier: 'C3', ...noEnch };
+      sMi.exLoop.timeStopReady = true;
+      sMi.exLoop.steady.ctInterval = 5;
+      sMi.exLoop.steady.beats = [
+        { name: 'B1', actions: [{ slotIdx: 0, action: 'EX1' }] },
+        { name: 'B2', actions: [{ slotIdx: 1, action: 'EX1' }] },
+        { name: 'B3', actions: [{ slotIdx: 2, action: '普攻' }] },
+        { name: 'B4', actions: [{ slotIdx: 0, action: charged ? '蓄力' : '普攻' }] },
+      ];
+      const stMi = analyzeSteadyLoop(dbIndex, sMi.teams[0], sMi.exLoop, evaluateDamage(dbIndex, sMi), sMi.raid);
+      const pulls = (stMi.beats[1].actions[0]?.notesGiven || []).map((p) => p.to);
+      assert.deepEqual(
+        pulls,
+        charged ? [0, 2] : [2],
+        `03 Mineko charged=${charged} steady Hitori EX1 pulls ${charged ? '[0,2]' : '[2]'}`,
+      );
+    }
+  }
+
+  // 04. Low-EX Meruel Aurora EX2+ downgraded to 普攻 still sets usesStunnedCostReduce=true so UI exposes per-step stunned selector
+  {
+    const s04 = createDefaultState();
+    s04.teams[0].members[0] = { char: 'メルエル《極光》', face: 'サーヴァントノヴァ', tier: 'C3', ...noEnch };
+    s04.raid.enemies = 5;
+    s04.damage.enemyCount = 5;
+    s04.exLoop.members[0].startAwake = true;
+    s04.exLoop.members[0].limitBreakReducePct = 10;
+    s04.exLoop.timeline.steps = 2;
+    s04.exLoop.timeline.initExOverride = 150;
+    s04.exLoop.timeline.stunnedEnemies = 0;
+    s04.exLoop.timeline.initPositions = [0, 0, 0, 0, 0];
+    s04.exLoop.timeline.defaultActions = ['EX2', '普攻', '普攻', '普攻', '普攻'];
+    const tlLow = simulateTimeline(dbIndex, s04.teams[0], s04.exLoop, evaluateDamage(dbIndex, s04), s04.raid);
+    assert.equal(tlLow.steps[0].actions[0].executed, '普攻', '04 EX=150 with stunned=0 downgrades EX2+ (180) to 普攻');
+    assert.equal(tlLow.steps[0].actions[0].usesStunnedCostReduce, true, '04 downgraded EX2+ still flags usesStunnedCostReduce=true');
+
+    s04.exLoop.timeline.stepOverrides = { 1: { stunnedEnemies: 3 } };
+    const tlStun3 = simulateTimeline(dbIndex, s04.teams[0], s04.exLoop, evaluateDamage(dbIndex, s04), s04.raid);
+    assert.equal(tlStun3.steps[0].actions[0].executed, 'EX2+', '04 overriding Step 1 stunnedEnemies=3 restores EX2+');
+    assert.equal(tlStun3.steps[0].actions[0].spent, 150, '04 EX2+ costs 150 EX at 3 stunned enemies');
+  }
+
+  // 07. v3.2.1 vs v3.2.8 リィベル|書を照らす光 initCounter -> initBonusProcs migration (active + inactive teams) & v3.3.0 round-trip
+  {
+    // Legacy v3.2.1 backup: scoreActionDefaultVersion absent -> initCounter='2' stays initCounter='2' (8 hits)
+    const raw321 = JSON.parse(exportBackupJson(createDefaultState()));
+    delete raw321.state.scoreActionDefaultVersion;
+    delete raw321.state.counterSemanticVersion;
+    raw321.state.teams[0].members[0] = { char: 'リィベル', face: '書を照らす光', tier: 'C3', ...noEnch };
+    raw321.state.exLoop.members[0].initCounter = 2;
+    raw321.state.exLoop.members[0].initBonusProcs = '';
+    const imp321 = importBackupJson(JSON.stringify(raw321), createDefaultState());
+    assert.equal(imp321.ok, true);
+    assert.equal(imp321.state.exLoop.members[0].initCounter, 2, '07 v3.2.1 backup keeps initCounter=2');
+    assert.equal(imp321.state.exLoop.members[0].initBonusProcs, '', '07 v3.2.1 backup keeps initBonusProcs empty');
+
+    // v3.2.8 backup: scoreActionDefaultVersion===1, counterSemanticVersion absent -> migrates active & inactive teams
+    const raw328 = JSON.parse(exportBackupJson(createDefaultState()));
+    raw328.state.scoreActionDefaultVersion = 1;
+    delete raw328.state.counterSemanticVersion;
+    raw328.state.teams[0].members[0] = { char: 'リィベル', face: '書を照らす光', tier: 'C3', ...noEnch };
+    raw328.state.exLoop.members[0].initCounter = 2;
+    raw328.state.exLoop.members[0].initBonusProcs = '';
+    raw328.state.teams[1].members[2] = { char: 'リィベル', face: '書を照らす光', tier: 'C3', ...noEnch };
+    raw328.state.teams[1].workspace = structuredClone(raw328.state.teams[0].workspace || {
+      skillRecords: [],
+      skillSpecial: raw328.state.skillSpecial,
+      damage: raw328.state.damage,
+      raid: raw328.state.raid,
+      exLoop: structuredClone(raw328.state.exLoop),
+    });
+    raw328.state.teams[1].workspace.exLoop.members[2].initCounter = 3;
+    raw328.state.teams[1].workspace.exLoop.members[2].initBonusProcs = '';
+    const imp328 = importBackupJson(JSON.stringify(raw328), createDefaultState());
+    assert.equal(imp328.ok, true);
+    assert.equal(imp328.state.counterSemanticVersion, 1, '07 migrated backup gets counterSemanticVersion=1');
+    assert.equal(imp328.state.exLoop.members[0].initCounter, '', '07 v3.2.8 active team initCounter migrated to empty');
+    assert.equal(imp328.state.exLoop.members[0].initBonusProcs, 2, '07 v3.2.8 active team initCounter=2 migrated to initBonusProcs=2');
+    assert.equal(imp328.state.teams[1].workspace.exLoop.members[2].initCounter, '', '07 v3.2.8 inactive team initCounter migrated to empty');
+    assert.equal(imp328.state.teams[1].workspace.exLoop.members[2].initBonusProcs, 3, '07 v3.2.8 inactive team initCounter=3 migrated to initBonusProcs=3');
+
+    // v3.3.0 round-trip: explicit initCounter=2 + initBonusProcs=1 preserved untouched
+    imp328.state.exLoop.members[0].initCounter = 2;
+    imp328.state.exLoop.members[0].initBonusProcs = 1;
+    const rt330 = importBackupJson(exportBackupJson(imp328.state), createDefaultState());
+    assert.equal(rt330.state.exLoop.members[0].initCounter, 2, '07 v3.3.0 round-trip preserves initCounter=2');
+    assert.equal(rt330.state.exLoop.members[0].initBonusProcs, 1, '07 v3.3.0 round-trip preserves initBonusProcs=1');
+  }
+
+  // 09. Manual Raid copied from EX freezes stepSubAttrs/stepGodFlags (immune to damage evalStep drift, persists & reorders)
+  {
+    const s09 = createDefaultState();
+    s09.teams[0].members[0] = { char: 'アナ', face: 'ソルヴアーチャー', tier: 'C3', ...noEnch }; // 炎
+    s09.teams[0].members[1] = { char: 'メルエル(ちぃ)', face: '勇恋邁進', tier: 'C3', ...noEnch }; // 水 -> gets 光 subAttr on EX1
+    s09.raid.adv1 = '光';
+    s09.raid.adv2 = '';
+    s09.raid.linkExLoop = true;
+    s09.exLoop.timeline.steps = 4;
+    s09.exLoop.timeline.initExOverride = 400;
+    s09.exLoop.timeline.initPositions = [0, 1, 0, 0, 0];
+    s09.exLoop.timeline.defaultActions = ['普攻', '普攻', '普攻', '普攻', '普攻'];
+    s09.exLoop.timeline.stepOverrides = { 2: { actions: { 1: 'EX1' } } };
+    const tl09 = simulateTimeline(dbIndex, s09.teams[0], s09.exLoop, evaluateDamage(dbIndex, s09), s09.raid);
+    const linkedRows = buildRaidRowsFromTimeline(dbIndex, tl09, 'r1', 1, { anchorMode: 'start' }).rows;
+    assert.equal(linkedRows[1].stepSubAttrs[1], '光', '09 linked row records light subAttr for slot 1 at Step 2');
+
+    // Copy to manual Raid table
+    s09.raid.linkExLoop = false;
+    s09.raid.rows = linkedRows.map((r) => ({
+      leader: r.leader || '',
+      leaderSlot: Number.isInteger(r.leaderSlot) ? r.leaderSlot : null,
+      actions: [...r.actions],
+      stepSubAttrs: Array.isArray(r.stepSubAttrs) ? [...r.stepSubAttrs] : ['', '', '', '', ''],
+      stepGodFlags: Array.isArray(r.stepGodFlags) ? [...r.stepGodFlags] : [false, false, false, false, false],
+    }));
+
+    const evalR09 = (st) => evaluateRaid(dbIndex, evaluateDamage(dbIndex, st), st.raid).rows[1].cut;
+    const cutBefore = evalR09(s09);
+    assert.equal(cutBefore, 200, '09 Step 2 manual copied Raid cut is 200 (light subAttr active)');
+    // Changing Damage tab subAttr or evalStep must NOT mutate manual row's frozen stepSubAttrs
+    s09.damage.timelineEvalStep = 1;
+    s09.damage.slots[1].subAttr = 'なし';
+    const cutAfter = evalR09(s09);
+    assert.equal(cutAfter, 200, '09 manual copied Raid cut does not drift when Damage subAttr/evalStep changes');
+
+    // Survives team switch, backup round-trip, and slot swap
+    switchActiveTeam(s09, 1);
+    switchActiveTeam(s09, 0);
+    assert.equal(s09.raid.rows[1].stepSubAttrs[1], '光', '09 stepSubAttrs survives team switch');
+    const imp09 = importBackupJson(exportBackupJson(s09), createDefaultState());
+    assert.equal(imp09.state.raid.rows[1].stepSubAttrs[1], '光', '09 stepSubAttrs survives backup round-trip');
+    moveTeamSlot(imp09.state, 1, 2);
+    assert.equal(imp09.state.raid.rows[1].stepSubAttrs[2], '光', '09 moveTeamSlot permutes stepSubAttrs 1->2');
+    assert.equal(evalR09(imp09.state), 200, '09 cut preserved after slot swap');
+  }
+
+  // 10. ヒトリ|はにかみチシャ猫 EX1 (ATK) & EX2 (crit) strictly target stealthed allies only (incl. solo=0) in live & manual
+  {
+    const s10 = createDefaultState();
+    s10.teams[0].members[0] = { char: 'ヒトリ', face: 'はにかみチシャ猫', tier: 'C3', ...noEnch };
+    s10.teams[0].members[1] = { char: 'フィオナ', face: '流星の姫君', tier: 'C3', ...noEnch };
+    s10.teams[0].members[2] = { char: 'シズル', face: '元気溌剌狐古忍者', tier: 'C3', ...noEnch };
+    s10.teams[0].autoBaseStats = false;
+    s10.exLoop.timeline.steps = 2;
+    s10.exLoop.timeline.initExOverride = 400;
+    s10.exLoop.timeline.initPositions = [1, 5, 0, 0, 0];
+    s10.exLoop.timeline.defaultActions = ['EX1', '普攻', 'EX1', '普攻', '普攻'];
+    const tl10 = simulateTimeline(dbIndex, s10.teams[0], s10.exLoop, evaluateDamage(dbIndex, s10), s10.raid);
+    // Step 1: シズル EX1 (stealths slot 2); Step 2: ヒトリ EX1 (stealths right-1 = slot 1 -> stealthed = [1, 2], NOT slot 0!)
+    const live10 = evaluateTimelineDamage(dbIndex, s10, tl10, 2, { includeStepSummaries: false });
+    assert.deepEqual(
+      [0, 1, 2].map((i) => live10.charResults[i].totalAtkPct),
+      [0, 100, 100],
+      '10 Hitori EX1 buffs only stealthed slots [1,2] -> [0, 100, 100] in live timeline',
+    );
+    const syn10 = buildSyncedSkillRecords(dbIndex, tl10, [], 30, 2, s10.damage);
+    const s10Man = structuredClone(s10);
+    s10Man.skillRecords = syn10.records;
+    s10Man.damage.sourceMode = 'manual';
+    const man10 = evaluateDamage(dbIndex, s10Man);
+    assert.deepEqual(
+      [0, 1, 2].map((i) => man10.charResults[i].totalAtkPct),
+      [0, 100, 100],
+      '10 Hitori EX1 synced manual records match [0, 100, 100]',
+    );
+
+    // Solo Hitori EX2: stealth cannot trigger solo -> 0% crit bonus (critPct = 150%) in live & manual
+    const s10Solo = createDefaultState();
+    s10Solo.teams[0].members[0] = { char: 'ヒトリ', face: 'はにかみチシャ猫', tier: 'C3', ...noEnch };
+    s10Solo.teams[0].autoBaseStats = false;
+    s10Solo.exLoop.timeline.steps = 2;
+    s10Solo.exLoop.timeline.initExOverride = 400;
+    s10Solo.exLoop.timeline.initPositions = [0, 0, 0, 0, 0];
+    s10Solo.exLoop.timeline.defaultActions = ['EX2', '普攻', '普攻', '普攻', '普攻'];
+    const tlSolo = simulateTimeline(dbIndex, s10Solo.teams[0], s10Solo.exLoop, evaluateDamage(dbIndex, s10Solo), s10Solo.raid);
+    const liveSolo = evaluateTimelineDamage(dbIndex, s10Solo, tlSolo, 2, { includeStepSummaries: false });
+    assert.equal(liveSolo.charResults[0].critPct, 150, '10 solo Hitori EX2 grants 0% crit bonus (150%) in live mode');
+    s10Solo.skillRecords = [{ char: 'ヒトリ', face: 'はにかみチシャ猫', skill: 'EX2', uses: 1, target: '自动', overrides: {} }];
+    assert.equal(evaluateDamage(dbIndex, s10Solo).charResults[0].critPct, 150, '10 solo Hitori EX2 grants 0% crit bonus in manual mode');
+  }
+
+  // 11. クーシェン|空神メイド化計画|EX2 reactive barrier-hit ATK buff: 0% before hit, durationCt=30, not synced to manual
+  {
+    const s11 = createDefaultState();
+    s11.teams[0].members[0] = { char: 'クーシェン', face: '空神メイド化計画', tier: 'C3', ...noEnch };
+    s11.teams[0].autoBaseStats = false;
+    s11.exLoop.timeline.steps = 2;
+    s11.exLoop.timeline.initExOverride = 400;
+    s11.exLoop.timeline.initPositions = [0, 0, 0, 0, 0];
+    s11.exLoop.timeline.defaultActions = ['EX2', '普攻', '普攻', '普攻', '普攻'];
+    const tl11 = simulateTimeline(dbIndex, s11.teams[0], s11.exLoop, evaluateDamage(dbIndex, s11), s11.raid);
+    const live11 = evaluateTimelineDamage(dbIndex, s11, tl11, 2, { includeStepSummaries: false });
+    assert.equal(live11.charResults[0].totalAtkPct, 0, '11 Kushan EX2 reactive ATK buff contributes 0% before barrier hit');
+    const kushBuff = (live11.timelineEval.buffInstances || []).find((b) => b.sourceLabel.includes('クーシェン') && b.type === '加攻');
+    assert.equal(kushBuff?.durationCt, 30, '11 Kushan EX2 ATK buff durationCt is 30CT');
+    const syn11 = buildSyncedSkillRecords(dbIndex, tl11, [], 30, 2, s11.damage);
+    const kushRec = syn11.records.find((r) => r.char === 'クーシェン' && r.skill === 'EX2');
+    assert.equal(kushRec, undefined, '11 Kushan EX2 reactive ATK buff is not synced as active ATK in manual records');
+  }
+
+  // 12 + Stage-1 bonus: Charged リーナ|ズタズタシスター EX2 (330% x 10 + RUSH+2), リーナ|バキバキシスター EX2 subAttr>=2, ルネア|創世のアストレア EX2+ EX>=300
+  {
+    const runRina = (act1, act2) => {
+      const sR = createDefaultState();
+      sR.teams[0].members[0] = { char: 'リーナ', face: 'ズタズタシスター', tier: 'C3', ...noEnch };
+      sR.teams[0].autoBaseStats = false;
+      sR.exLoop.timeline.steps = 2;
+      sR.exLoop.timeline.initExOverride = 400;
+      sR.exLoop.timeline.initPositions = [0, 0, 0, 0, 0];
+      sR.exLoop.timeline.raidAdvRushOnly = false;
+      sR.exLoop.timeline.stepOverrides = { 1: { actions: { 0: act1 } }, 2: { actions: { 0: act2 } } };
+      const tlR = simulateTimeline(dbIndex, sR.teams[0], sR.exLoop, evaluateDamage(dbIndex, sR), sR.raid);
+      const liveR = evaluateTimelineDamage(dbIndex, sR, tlR, 2, { includeStepSummaries: false });
+      const synR = buildSyncedSkillRecords(dbIndex, tlR, [], 30, 2, sR.damage);
+      const smR = structuredClone(sR);
+      smR.skillRecords = synR.records;
+      smR.damage.sourceMode = 'manual';
+      synR.damageSnapshot.slots.forEach((v, j) => Object.assign(smR.damage.slots[j], v));
+      const manR = evaluateDamage(dbIndex, smR);
+      return {
+        rush: tlR.steps[1].rushAfter,
+        liveRate: liveR.charResults[0].skillBaseRate,
+        liveHits: liveR.charResults[0].skillHits,
+        liveExp: liveR.charResults[0].skillExp,
+        manRate: manR.charResults[0].skillBaseRate,
+        manHits: manR.charResults[0].skillHits,
+        manExp: manR.charResults[0].skillExp,
+      };
+    };
+    const rUnch = runRina('普攻', 'EX2');
+    assert.deepEqual([rUnch.liveRate, rUnch.liveHits, rUnch.manRate, rUnch.manHits], [300, 8, 300, 8], '12 uncharged Rina EX2 is 300% x 8');
+    const rChBase = runRina('蓄力', 'EX2');
+    const rChEnh = runRina('蓄力', 'EX2（强化）');
+    assert.deepEqual([rChBase.liveRate, rChBase.liveHits, rChBase.rush], [330, 10, 11], '12 charged Rina base EX2 upgrades to 330% x 10 and +10 RUSH (1 normal + 10 hits = 11)');
+    assert.equal(rChBase.rush, rChEnh.rush, '12 charged Rina base EX2 matches EX2（强化） RUSH');
+    assert.equal(rChBase.liveExp, rChEnh.liveExp, '12 charged Rina base EX2 matches EX2（强化） skillExp');
+    assert.equal(rChBase.manExp, rChBase.liveExp, '12 charged Rina base EX2 synced manual matches live skillExp');
+
+    // Stage-1 bonus A: リーナ|バキバキシスター EX2 upgrades 675% -> 750% when >=2 allies have subAttr
+    const sBaki = createDefaultState();
+    sBaki.teams[0].members[0] = { char: 'リーナ', face: 'バキバキシスター', tier: 'C3', ...noEnch };
+    sBaki.teams[0].members[1] = { char: 'フィオナ', face: '流星の姫君', tier: 'C3', ...noEnch };
+    sBaki.damage.slots[0].skill = 'EX2';
+    sBaki.skillSpecial.subAttrManual = ['炎', '', '', '', ''];
+    assert.equal(evaluateDamage(dbIndex, sBaki).charResults[0].skillBaseRate, 675, 'Bonus A: Rina Bakibaki EX2 stays 675% with 1 subAttr ally');
+    sBaki.skillSpecial.subAttrManual = ['炎', '水', '', '', ''];
+    assert.equal(evaluateDamage(dbIndex, sBaki).charResults[0].skillBaseRate, 750, 'Bonus A: Rina Bakibaki EX2 upgrades to 750% with 2 subAttr allies');
+
+    // Stage-1 bonus B: ルネア|創世のアストレア EX2+ Clause-2 upgrades 72% -> 84% when EX >= 300 in timeline & synced manual
+    const runLunea = (initEx) => {
+      const sLun = createDefaultState();
+      sLun.teams[0].members[0] = { char: 'ルネア', face: '創世のアストレア', tier: 'C3', ...noEnch };
+      sLun.exLoop.members[0].startAwake = true;
+      sLun.exLoop.timeline.steps = 1;
+      sLun.exLoop.timeline.initExOverride = initEx;
+      sLun.exLoop.timeline.initPositions = [0, 0, 0, 0, 0];
+      sLun.exLoop.timeline.defaultActions = ['EX2', '普攻', '普攻', '普攻', '普攻'];
+      const tlLun = simulateTimeline(dbIndex, sLun.teams[0], sLun.exLoop, evaluateDamage(dbIndex, sLun), sLun.raid);
+      const liveLun = evaluateTimelineDamage(dbIndex, sLun, tlLun, 1, { includeStepSummaries: false });
+      const synLun = buildSyncedSkillRecords(dbIndex, tlLun, [], 30, 1, sLun.damage);
+      return { liveRate: liveLun.charResults[0].skillBaseRate, synSkill: synLun.damageSnapshot.slots[0].skill };
+    };
+    assert.deepEqual(runLunea(250), { liveRate: 72, synSkill: 'EX2+' }, 'Bonus B: Lunea EX2+ stays 72% / EX2+ at EX=250');
+    assert.deepEqual(runLunea(300), { liveRate: 84, synSkill: 'EX2+（强化）' }, 'Bonus B: Lunea EX2+ upgrades to 84% / EX2+（强化） at EX=300');
+  }
+
+  // 13 & 14. メルエル【極光】 & イクシリオン【チョコ】 Sister actives use trigger-time stunnedEnemies & 神族/水 targeting
+  {
+    const runStunSis = (sisName, stunnedVal) => {
+      const sS = createDefaultState();
+      sS.teams[0].sister1 = sisName;
+      sS.teams[0].sister2 = '';
+      sS.teams[0].autoBaseStats = false;
+      sS.teams[0].members[0] = { char: 'アルテ', face: '天才美少女藝術家', tier: 'C3', ...noEnch }; // 炎/人間
+      sS.teams[0].members[1] = { char: 'メルエル《極光》', face: 'サーヴァントノヴァ', tier: 'C3', ...noEnch }; // 光/神族・魔族
+      sS.teams[0].members[2] = { char: 'フィオナ', face: '渚の星徒会長', tier: 'C3', ...noEnch }; // 水/人間
+      sS.raid.enemies = 5;
+      sS.damage.enemyCount = 5;
+      sS.exLoop.timeline.steps = 2;
+      sS.exLoop.timeline.initExOverride = 400;
+      sS.exLoop.timeline.stunnedEnemies = stunnedVal;
+      sS.exLoop.timeline.sisterInitGauge = 100;
+      sS.exLoop.timeline.initPositions = [0, 5, 5, 0, 0];
+      sS.exLoop.timeline.defaultActions = ['EX1', '普攻', '普攻', '普攻', '普攻'];
+      sS.exLoop.timeline.stepOverrides = { 1: { stunBreak: { 0: true } } };
+      const tlS = simulateTimeline(dbIndex, sS.teams[0], sS.exLoop, evaluateDamage(dbIndex, sS), sS.raid);
+      const liveS = evaluateTimelineDamage(dbIndex, sS, tlS, 1, { includeStepSummaries: false });
+      const activeInst = (liveS.timelineEval.buffInstances || []).find((b) => b.skillKey?.includes('アクティブ') && b.type === '加攻');
+      return {
+        val: activeInst?.value,
+        targets: activeInst?.appliesTo?.slice(0, 3),
+      };
+    };
+    const mer1 = runStunSis('メルエル【極光】', 1);
+    const mer3 = runStunSis('メルエル【極光】', 3);
+    assert.equal(mer1.val, 150, '13 Meruel Sister at 1 stunned gives +150%');
+    assert.equal(mer3.val, 250, '13 Meruel Sister at 3 stunned gives +250%');
+    assert.deepEqual(mer3.targets, [false, true, false], '13 Meruel Sister targets only 神族 (slot 1)');
+
+    const ix1 = runStunSis('イクシリオン【チョコ】', 1);
+    const ix5 = runStunSis('イクシリオン【チョコ】', 5);
+    assert.equal(ix1.val, 180, '13/14 Ixion Choco Sister at 1 stunned gives +180%');
+    assert.equal(ix5.val, 300, '13/14 Ixion Choco Sister at 5 stunned gives +300%');
+    assert.deepEqual(ix5.targets, [false, true, true], '14 Ixion Choco Sister strictly targets 神族/水 ([false, true, true])');
+  }
+
+  // 15 & 16. イレーナ【Xmas】 trigger gating + one-time +30% ATK & +30% remaining CT enhancement (live + synced manual)
+  {
+    // 15: ヴィーナス《神光》 EX2+ ATK buff requires 人間/神族>=3 -> triggers 0 / 0 / 1 for 1 / 2 / 3 members
+    for (const [cnt, expTrig] of [[1, 0], [2, 0], [3, 1]]) {
+      const s15 = createDefaultState();
+      s15.teams[0].sister1 = 'イレーナ【Xmas】';
+      s15.teams[0].sister2 = '';
+      s15.teams[0].members[0] = { char: 'ヴィーナス《神光》', face: 'ノヴァゴッデス', tier: 'C3', ...noEnch }; // 神族
+      if (cnt >= 2) s15.teams[0].members[1] = { char: 'フィオナ', face: '流星の姫君', tier: 'C3', ...noEnch }; // 人間
+      if (cnt >= 3) s15.teams[0].members[2] = { char: 'アルテ', face: '天才美少女藝術家', tier: 'C3', ...noEnch }; // 人間
+      s15.exLoop.members[0].startAwake = true;
+      s15.exLoop.timeline.steps = 1;
+      s15.exLoop.timeline.initExOverride = 400;
+      s15.exLoop.timeline.sisterInitGauge = 100;
+      s15.exLoop.timeline.initPositions = [0, 5, 5, 0, 0];
+      s15.exLoop.timeline.defaultActions = ['EX2', '普攻', '普攻', '普攻', '普攻'];
+      const tl15 = simulateTimeline(dbIndex, s15.teams[0], s15.exLoop, evaluateDamage(dbIndex, s15), s15.raid);
+      assert.equal(tl15.steps[0].sisterEvents.length, expTrig, `15 Irena Xmas triggers ${expTrig} times with ${cnt} Human/God allies`);
+    }
+
+    // 15: クーシェン EX2 reactive barrier buff does NOT trigger イレーナ【Xmas】
+    const s15K = createDefaultState();
+    s15K.teams[0].sister1 = 'イレーナ【Xmas】';
+    s15K.teams[0].sister2 = '';
+    s15K.teams[0].members[0] = { char: 'クーシェン', face: '空神メイド化計画', tier: 'C3', ...noEnch };
+    s15K.exLoop.timeline.steps = 1;
+    s15K.exLoop.timeline.initExOverride = 400;
+    s15K.exLoop.timeline.sisterInitGauge = 100;
+    s15K.exLoop.timeline.initPositions = [0, 0, 0, 0, 0];
+    s15K.exLoop.timeline.defaultActions = ['EX2', '普攻', '普攻', '普攻', '普攻'];
+    const tl15K = simulateTimeline(dbIndex, s15K.teams[0], s15K.exLoop, evaluateDamage(dbIndex, s15K), s15K.raid);
+    assert.equal(tl15K.steps[0].sisterEvents.length, 0, '15 Kushan EX2 reactive barrier buff does NOT trigger Irena Xmas');
+
+    // 16: Pre-existing & same-step Fiona EX2 enhanced +30% ATK (327->357) & +30% remCT (21->27, 40->52), once per layer, live == synced manual
+    const s16 = createDefaultState();
+    s16.teams[0].sister1 = 'イレーナ【Xmas】';
+    s16.teams[0].sister2 = '';
+    s16.teams[0].autoBaseStats = false;
+    s16.teams[0].members[0] = { char: 'フィオナ', face: '渚の星徒会長', tier: 'C3', atk: 3500, hp: 10000, ...noEnch };
+    s16.exLoop.timeline.steps = 4;
+    s16.exLoop.timeline.initExOverride = 400;
+    s16.exLoop.timeline.initPositions = [0, 0, 0, 0, 0];
+    s16.exLoop.timeline.defaultActions = ['普攻', '普攻', '普攻', '普攻', '普攻'];
+    s16.exLoop.timeline.stepOverrides = { 1: { actions: { 0: 'EX2' }, sister1Trigger: 'off' }, 2: { actions: { 0: 'EX2' }, sister1Trigger: 'auto' } };
+    s16.exLoop.timeline.sisterInitGauge = 100; // Step 1 (T0) off -> no trigger; Step 2 (T19) auto -> triggers & enhances BOTH T0 (21->27) & T19 (40->52)
+    const tl16 = simulateTimeline(dbIndex, s16.teams[0], s16.exLoop, evaluateDamage(dbIndex, s16), s16.raid);
+    assert.equal(tl16.steps[0].sisterEvents.length, 0, '16 Step 1 (T0) does not trigger Irena yet');
+    assert.equal(tl16.steps[1].sisterEvents.length, 1, '16 Step 2 (T19) triggers Irena');
+    const dmgT19 = evaluateTimelineDamage(dbIndex, s16, tl16, 2, { includeStepSummaries: false });
+    const fionaBuffsT19 = dmgT19.timelineEval.buffInstances.filter((b) => b.sourceLabel === 'フィオナ EX2').map((b) => [b.value, b.remainingCt]);
+    assert.deepEqual(fionaBuffsT19, [[357, 27], [357, 52]], '16 T19 trigger enhances both T0 (357/27) and T19 (357/52)');
+
+    // Step 3 (T38, 普攻): live & synced manual normalExp match exactly!
+    const dmgT38 = evaluateTimelineDamage(dbIndex, s16, tl16, 3, { includeStepSummaries: false });
+    const synT38 = buildSyncedSkillRecords(dbIndex, tl16, [], 30, 3, s16.damage);
+    const smT38 = structuredClone(s16);
+    smT38.skillRecords = synT38.records;
+    smT38.damage.sourceMode = 'manual';
+    synT38.damageSnapshot.slots.forEach((v, j) => Object.assign(smT38.damage.slots[j], v));
+    assert.equal(evaluateDamage(dbIndex, smT38).charResults[0].normalExp, dmgT38.charResults[0].normalExp, '16 Step 3 synced manual matches live normalExp');
+
+    // Step 4 (T57, 普攻): T0 layer expired (27+19=46 <= 57), T19 layer alive (52+19=71 > 57 -> 14CT left), live == synced manual!
+    const dmgT57 = evaluateTimelineDamage(dbIndex, s16, tl16, 4, { includeStepSummaries: false });
+    const fionaBuffsT57 = dmgT57.timelineEval.buffInstances.filter((b) => b.sourceLabel === 'フィオナ EX2').map((b) => [b.value, b.remainingCt]);
+    assert.deepEqual(fionaBuffsT57, [[357, 0], [357, 14]], '16 at T57 T0 layer expired (0) while T19 layer still has 14CT left');
+    const synT57 = buildSyncedSkillRecords(dbIndex, tl16, [], 30, 4, s16.damage);
+    const smT57 = structuredClone(s16);
+    smT57.skillRecords = synT57.records;
+    smT57.damage.sourceMode = 'manual';
+    synT57.damageSnapshot.slots.forEach((v, j) => Object.assign(smT57.damage.slots[j], v));
+    assert.equal(evaluateDamage(dbIndex, smT57).charResults[0].normalExp, dmgT57.charResults[0].normalExp, '16 Step 4 synced manual matches live normalExp');
+  }
+});

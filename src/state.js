@@ -543,7 +543,17 @@ function sanitizeTeamWorkspace(rawWs, rawSrcForCompat = null) {
   ws.raid.rows = Array.from({ length: 23 }, (_, rIdx) => {
     const srcRow = Array.isArray(ws.raid.rows) && isPlainObject(ws.raid.rows[rIdx]) ? ws.raid.rows[rIdx] : null;
     const acts = srcRow && Array.isArray(srcRow.actions) ? [0, 1, 2, 3, 4].map((ci) => String(srcRow.actions[ci] ?? '')) : ['', '', '', '', ''];
-    return { leader: srcRow ? String(srcRow.leader ?? '') : '', actions: acts };
+    const rawLs = srcRow?.leaderSlot;
+    const parsedLs = rawLs !== '' && rawLs !== null && rawLs !== undefined ? Number(rawLs) : NaN;
+    const leaderSlot = Number.isInteger(parsedLs) && parsedLs >= 0 && parsedLs < 5 ? parsedLs : null;
+    const rowOut = { leader: srcRow ? String(srcRow.leader ?? '') : '', leaderSlot, actions: acts };
+    if (srcRow && Array.isArray(srcRow.stepSubAttrs) && srcRow.stepSubAttrs.length >= 5) {
+      rowOut.stepSubAttrs = [0, 1, 2, 3, 4].map((ci) => String(srcRow.stepSubAttrs[ci] ?? ''));
+    }
+    if (srcRow && Array.isArray(srcRow.stepGodFlags) && srcRow.stepGodFlags.length >= 5) {
+      rowOut.stepGodFlags = [0, 1, 2, 3, 4].map((ci) => Boolean(srcRow.stepGodFlags[ci]));
+    }
+    return rowOut;
   });
 
   return ws;
@@ -810,7 +820,8 @@ export function createDefaultState() {
     enchantDefaultVersion: 3,
     demoTeamsClearedVersion: 2,
     extraHitsMigrationVersion: 3,
-    scoreActionDefaultVersion: 1,
+    scoreActionDefaultVersion: 2,
+    counterSemanticVersion: 1,
     theme: 'dark',
     activePage: 'team',
     activeTeamIndex: 0,
@@ -1103,7 +1114,17 @@ function sanitizeMergedState(def, merged, rawSrc = null) {
   out.raid.rows = Array.from({ length: 23 }, (_, rIdx) => {
     const srcRow = Array.isArray(out.raid.rows) && isPlainObject(out.raid.rows[rIdx]) ? out.raid.rows[rIdx] : null;
     const acts = srcRow && Array.isArray(srcRow.actions) ? [0, 1, 2, 3, 4].map((ci) => String(srcRow.actions[ci] ?? '')) : ['', '', '', '', ''];
-    return { leader: srcRow ? String(srcRow.leader ?? '') : '', actions: acts };
+    const rawLs = srcRow?.leaderSlot;
+    const parsedLs = rawLs !== '' && rawLs !== null && rawLs !== undefined ? Number(rawLs) : NaN;
+    const leaderSlot = Number.isInteger(parsedLs) && parsedLs >= 0 && parsedLs < 5 ? parsedLs : null;
+    const rowOut = { leader: srcRow ? String(srcRow.leader ?? '') : '', leaderSlot, actions: acts };
+    if (srcRow && Array.isArray(srcRow.stepSubAttrs) && srcRow.stepSubAttrs.length >= 5) {
+      rowOut.stepSubAttrs = [0, 1, 2, 3, 4].map((ci) => String(srcRow.stepSubAttrs[ci] ?? ''));
+    }
+    if (srcRow && Array.isArray(srcRow.stepGodFlags) && srcRow.stepGodFlags.length >= 5) {
+      rowOut.stepGodFlags = [0, 1, 2, 3, 4].map((ci) => Boolean(srcRow.stepGodFlags[ci]));
+    }
+    return rowOut;
   });
 
   // Normalize per-card global enchant memory (`cardEnchants`) & migrate legacy saves once
@@ -1301,7 +1322,37 @@ function sanitizeMergedState(def, merged, rawSrc = null) {
 
   // Preserve legacy Raid Score actionCount on import (do not silently overwrite user-entered 20 -> 70;
   // newly created teams default to 70 via createEmptyScore()).
+  // Also migrate v3.2.2–v3.2.8 (scoreActionDefaultVersion === 1 && counterSemanticVersion < 1)
+  // リィベル|書を照らす光 initCounter -> initBonusProcs (RUSH×2 procs), while preserving
+  // v3.2.1 (scoreActionDefaultVersion === 0) initCounter as prior EX1 uses across ALL teams!
+  if (rawSrc && Number(rawSrc.scoreActionDefaultVersion || 0) === 1 && Number(rawSrc.counterSemanticVersion || 0) < 1) {
+    const migrateLibelleMembers = (teamObj, exLoopObj) => {
+      if (!teamObj?.members || !exLoopObj?.members) return;
+      for (let si = 0; si < 5; si++) {
+        const tm = teamObj.members[si];
+        const em = exLoopObj.members[si];
+        if (!tm || !em) continue;
+        if (tm.char === 'リィベル' && tm.face === '書を照らす光') {
+          const hasOldCounter = em.initCounter !== '' && em.initCounter !== null && em.initCounter !== undefined;
+          const hasNewBonus = em.initBonusProcs !== '' && em.initBonusProcs !== null && em.initBonusProcs !== undefined;
+          if (hasOldCounter && !hasNewBonus) {
+            em.initBonusProcs = em.initCounter;
+            em.initCounter = '';
+          }
+        }
+      }
+    };
+    migrateLibelleMembers(out.teams[out.activeTeamIndex], out.exLoop);
+    for (let ti = 0; ti < out.teams.length; ti++) {
+      if (ti === out.activeTeamIndex) continue;
+      if (out.teams[ti]?.workspace?.exLoop) {
+        migrateLibelleMembers(out.teams[ti], out.teams[ti].workspace.exLoop);
+      }
+    }
+    captureActiveTeamWorkspace(out);
+  }
   out.scoreActionDefaultVersion = 2;
+  out.counterSemanticVersion = 1;
 
   return out;
 }
@@ -1614,6 +1665,12 @@ export function reorderTeamSlots(state, newOrder) {
         if (!row) continue;
         if (Array.isArray(row.actions) && row.actions.length >= 5) {
           row.actions = permArr(row.actions);
+        }
+        if (Array.isArray(row.stepSubAttrs) && row.stepSubAttrs.length >= 5) {
+          row.stepSubAttrs = permArr(row.stepSubAttrs);
+        }
+        if (Array.isArray(row.stepGodFlags) && row.stepGodFlags.length >= 5) {
+          row.stepGodFlags = permArr(row.stepGodFlags);
         }
         if (row.leaderSlot !== '' && row.leaderSlot !== null && row.leaderSlot !== undefined) {
           const oldLs = Number(row.leaderSlot);
