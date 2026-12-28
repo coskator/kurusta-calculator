@@ -1,7 +1,7 @@
 {
-  "fetchedAt": "2026-12-21",
+  "fetchedAt": "2026-12-28",
   "source": "https://twinklestarknights.wikiru.jp/?%E3%83%86%E3%83%BC%E3%83%96%E3%83%AB/%E5%85%A8%E3%82%AD%E3%83%A3%E3%83%A9%E7%B7%8F%E5%90%88",
-  "count": 302,
+  "count": 304,
   "byNo": {
     "001001": {
       "no": "001001",
@@ -6041,6 +6041,46 @@
       "ctMax": 21,
       "crit": 5,
       "releaseDate": "2023/07/07",
+      "obtain": "ガチャ(恒常)"
+    },
+    "081002": {
+      "no": "081002",
+      "rarity": 3,
+      "wikiName": "大胆な晴れ着姿？グロリア",
+      "yomi": "グロリア",
+      "attribute": "水",
+      "race": "神族",
+      "belong": "流星3",
+      "type": "DEF",
+      "attackType": "斬撃",
+      "hp": 1425,
+      "atk": 215,
+      "exInit": 30,
+      "exUp": 114,
+      "ctMin": 19,
+      "ctMax": 23,
+      "crit": 8.0,
+      "releaseDate": "2026/12/28",
+      "obtain": "イベント報酬"
+    },
+    "120002": {
+      "no": "120002",
+      "rarity": 3,
+      "wikiName": "楚々として艶やかシノ",
+      "yomi": "シノ",
+      "attribute": "水",
+      "race": "人間",
+      "belong": "新星学園",
+      "type": "SPD",
+      "attackType": "打撃",
+      "hp": 448,
+      "atk": 252,
+      "exInit": 30,
+      "exUp": 45,
+      "ctMin": 11,
+      "ctMax": 13,
+      "crit": 3.0,
+      "releaseDate": "2026/12/28",
       "obtain": "ガチャ(恒常)"
     }
   }

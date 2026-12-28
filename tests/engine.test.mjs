@@ -613,9 +613,9 @@ test('Sister passive & active EX-loop and notes-advance integration across stead
   assert.ok(tlRes.steps[1].sisterGaugesAfter[0] > step1.sisterGaugesAfter[0], 'Sister gauge continues recharging on subsequent steps');
 });
 
-test('Database integrity: 303/303 title-matched Wiki MAX+Core3 stats with zero profession drift', () => {
+test('Database integrity: 305/305 title-matched Wiki MAX+Core3 stats with zero profession drift', () => {
   const chars = db.cards.filter((c) => !c.isSister);
-  assert.equal(chars.length, 303);
+  assert.equal(chars.length, 305);
   for (const c of chars) {
     assert.equal(c.stats?.source, 'wiki_max_core3', `${c.key} must have real Wiki MAX+Core3 stats`);
     assert.ok(c.stats.atk > 500 && c.stats.hp > 2000, `${c.key} stats must be full LV100+Core3 values`);
@@ -3938,17 +3938,17 @@ test('Per-card global enchant memory (cardEnchants) & 5-profession GOD defaults:
   assert.equal(v2Partial.teams[3].members[1].normalEnchants[0].type, 'ATK', 'resetAllCardEnchantsToDefault restores DEF ソフィア to ATK/HP/普攻RUSH');
 });
 
-test('Standard Weapon (648 ATK + 30 EX上昇) + Armor (2073 HP + 30 EX上昇) + 303/303 Wiki Unique Accessories integration', () => {
+test('Standard Weapon (648 ATK + 30 EX上昇) + Armor (2073 HP + 30 EX上昇) + 305/305 Wiki Unique Accessories integration', () => {
   assert.equal(DEFAULT_WEAPON_STATS.atk, 648);
   assert.equal(DEFAULT_WEAPON_STATS.exUp, 30);
   assert.equal(DEFAULT_ARMOR_STATS.hp, 2073);
   assert.equal(DEFAULT_ARMOR_STATS.exUp, 30);
 
-  // 1. All 303 character cards in database.json carry Wiki Lv60 MAX accessory data
+  // 1. All 305 character cards in database.json carry Wiki Lv60 MAX accessory data
   const charCards = db.cards.filter((c) => !c.isSister);
-  assert.equal(charCards.length, 303);
+  assert.equal(charCards.length, 305);
   const missingAcc = charCards.filter((c) => !c.accessory || !c.accessory.name);
-  assert.equal(missingAcc.length, 0, `All 303 cards must have Wiki accessory data (missing: ${missingAcc.map((c) => c.key).join(', ')})`);
+  assert.equal(missingAcc.length, 0, `All 305 cards must have Wiki accessory data (missing: ${missingAcc.map((c) => c.key).join(', ')})`);
 
   // 2. Spot-check key Wiki Lv60 accessories & combined standard weapon + armor + accessory totals
   const stdTeam = { useStandardEquip: true };
@@ -7169,9 +7169,9 @@ test('Star-level Unique Abilities (ユニークアビリティ ★3/★4/★5): 
   }
 });
 
-test('BWIKI Chinese names (303 cards + 78 sisters) & rewritten terminology-accurate skill translations (956/956)', () => {
+test('BWIKI Chinese names (305 cards + 78 sisters) & rewritten terminology-accurate skill translations (961/961)', () => {
   const charCards = dbIndex.db.cards.filter((c) => !c.isSister);
-  assert.equal(charCards.length, 303, '303 character cards');
+  assert.equal(charCards.length, 305, '305 character cards');
   for (const c of charCards) {
     assert.ok(c.nameZh && c.nameZh.trim().length > 0, `Card ${c.key} has nameZh`);
     assert.ok(c.titleZh && c.titleZh.trim().length > 0, `Card ${c.key} has titleZh`);
@@ -7202,8 +7202,8 @@ test('BWIKI Chinese names (303 cards + 78 sisters) & rewritten terminology-accur
   assert.equal(dbIndex.formatSisterLabel('ルルカ【Xmas】'), 'ルルカ【Xmas】（露露卡【Xmas】）');
   assert.equal(dbIndex.formatSisterLabelCompact('ルルカ【Xmas】'), 'ルルカ【Xmas】（露露卡）');
 
-  // 956/956 Skills rewritten zhText quality checks
-  assert.equal(dbIndex.db.skills.length, 956, '956 total skills');
+  // 961/961 Skills rewritten zhText quality checks
+  assert.equal(dbIndex.db.skills.length, 961, '961 total skills');
   const banned = ['印章', '星球骑士', '神圣我方', '增加2倍', '访问', '激活', '黑暗属性', '火属性', '第1个', '敌方全名', '敌方单名'];
   for (const sk of dbIndex.db.skills) {
     assert.ok(sk.zhText && sk.zhText.trim().length > 0, `Skill ${sk.key} has non-empty zhText`);
@@ -11988,5 +11988,138 @@ test('v3.3.0 Codex 3.2.9 re-review & skill-text audit fixes (01/03/04/07/09/10/1
     smT57.damage.sourceMode = 'manual';
     synT57.damageSnapshot.slots.forEach((v, j) => Object.assign(smT57.damage.slots[j], v));
     assert.equal(evaluateDamage(dbIndex, smT57).charResults[0].normalExp, dmgT57.charResults[0].normalExp, '16 Step 4 synced manual matches live normalExp');
+  }
+});
+
+test('v3.3.1 data update (2026-12-28): 081002 グロリア「大胆な晴れ着姿？」 & 115002 シノ「楚々として艶やか」', () => {
+  const noEnch = {
+    enchantType: '无',
+    enchantVal: 0,
+    normalEnchants: [
+      { type: '无', val: 0 },
+      { type: '无', val: 0 },
+      { type: '无', val: 0 },
+    ],
+  };
+
+  // 1. Card & Lv60 accessory integrity
+  const gloria = dbIndex.cardByKey.get('グロリア|大胆な晴れ着姿？');
+  const shino = dbIndex.cardByKey.get('シノ|楚々として艶やか');
+  assert.ok(gloria && shino, 'Both new cards exist in database.json');
+  assert.equal(gloria.stats.hp, 17001);
+  assert.equal(gloria.stats.atk, 2500);
+  assert.equal(gloria.stats.exUp, 152);
+  assert.equal(gloria.accessory.exUp, 35);
+  assert.equal(gloria.accessory.ctDelta, -2);
+  assert.equal(shino.stats.hp, 4199);
+  assert.equal(shino.stats.atk, 2010);
+  assert.equal(shino.stats.exUp, 85);
+  assert.equal(shino.accessory.atk, 846);
+
+  // 2. Gloria EX1 reactive カウンター[節制] must NOT grant proactive EX cost reduction; EX2 gives 45%x9=405% ATK to 水/神族 & pulls 5 notes
+  const glEx1 = dbIndex.skillByKey.get('グロリア|大胆な晴れ着姿？|EX1');
+  const glEx2 = dbIndex.skillByKey.get('グロリア|大胆な晴れ着姿？|EX2');
+  assert.equal(glEx1.loop.exCostReduce.length, 0, 'Gloria EX1 reactive counter[節制] is excluded from proactive EX cost reduce');
+  assert.equal(glEx2.loop.notesAdvance.length, 1, 'Gloria EX2 has 5-note pull for 水/神族');
+  assert.deepEqual(glEx2.loop.notesAdvance[0].target.filter.slice().sort(), ['水', '神族']);
+  {
+    const sGl = createDefaultState();
+    sGl.teams[0].members[0] = { char: 'グロリア', face: '大胆な晴れ着姿？', tier: 'C3', ...noEnch }; // 水/神族
+    sGl.teams[0].members[1] = { char: 'フィオナ', face: '渚の星徒会長', tier: 'C3', ...noEnch }; // 水/人間
+    sGl.teams[0].members[2] = { char: 'アルテ', face: '天才美少女藝術家', tier: 'C3', ...noEnch }; // 炎/人間
+    sGl.teams[0].autoBaseStats = false;
+    sGl.skillRecords = [{ char: 'グロリア', face: '大胆な晴れ着姿？', skill: 'EX2', uses: 1, target: '自动', overrides: {} }];
+    const dGl = evaluateDamage(dbIndex, sGl);
+    assert.deepEqual(
+      [0, 1, 2].map((i) => dGl.charResults[i].totalAtkPct),
+      [405, 405, 0],
+      'Gloria EX2 grants 45%x9=405% ATK strictly to 水/神族 allies',
+    );
+  }
+
+  // 3. Shino 祝砲状態 + 星力共鳴[水] (7% EX refund x3 while active, max 2x/battle, clears leftover procs on EX2+ exit)
+  {
+    const spec = parseUniqueStateSpec(shino);
+    assert.ok(spec && spec.name === '祝砲状態' && spec.maxGauge === 10, 'Shino unique state parses as 祝砲状態 maxGauge=10');
+    assert.equal(spec.chargeRule.kind, 'filtered_ex_1_2');
+    assert.deepEqual(spec.chargeRule.filter, ['水']);
+    const srEf = spec.onEnterEffects.find((e) => e.kind === 'star_resonance_water');
+    assert.ok(srEf && srEf.attr === '水' && srEf.pct === 7 && srEf.uses === 3 && srEf.maxProcs === 2 && srEf.clearOnExit);
+
+    const sSh = createDefaultState();
+    sSh.teams[0].members[0] = { char: 'シノ', face: '楚々として艶やか', tier: 'C3', ...noEnch }; // 水/人間
+    sSh.teams[0].members[1] = { char: 'フィオナ', face: '渚の星徒会長', tier: 'C3', ...noEnch }; // 水/人間
+    sSh.teams[0].members[2] = { char: 'アルテ', face: '天才美少女藝術家', tier: 'C3', ...noEnch }; // 炎/人間
+    sSh.exLoop.members[0].startAwake = true; // enters 祝砲状態 -> grants 星力共鳴[水] x3 (1/2)
+    sSh.exLoop.members[0].limitBreakReducePct = 0;
+    sSh.exLoop.members[1].limitBreakReducePct = 0;
+    sSh.exLoop.members[2].limitBreakReducePct = 0;
+    sSh.exLoop.timeline.steps = 4;
+    sSh.exLoop.timeline.initExOverride = 400;
+    sSh.exLoop.timeline.initPositions = [5, 0, 1, 0, 0];
+    sSh.exLoop.timeline.defaultActions = ['普攻', 'EX2', 'EX2', '普攻', '普攻'];
+    // Step 1: Water Fiona EX2 (200 EX -> +14 EX refund, 2 left)
+    // Step 2: Fire Arte EX2 (non-Water -> 0 refund, still 2 left!)
+    // Step 3: Shino EX2+ (200 EX -> +14 EX refund, 1 left -> exits 祝砲状態 -> remaining 1 proc cleared to 0!)
+    sSh.exLoop.timeline.stepOverrides = { 3: { actions: { 0: 'EX2' } } };
+    const tlSh = simulateTimeline(dbIndex, sSh.teams[0], sSh.exLoop, evaluateDamage(dbIndex, sSh), sSh.raid);
+    assert.equal(tlSh.steps[0].extraStates.starResonanceByAttr['水']?.left, 2, 'Water EX2 consumes 1 proc of 星力共鳴[水] (3->2)');
+    assert.ok((tlSh.steps[0].exTrace || []).some((t) => String(t.detail || '').includes('星共鳴+14(水余2)')), 'Water 200 EX refunds +14 EX');
+    assert.equal(tlSh.steps[1].extraStates.starResonanceByAttr['水']?.left, 2, 'Fire EX2 does NOT consume 星力共鳴[水]');
+    assert.equal(tlSh.steps[2].actions[0].executed, 'EX2+', 'Shino executes EX2+ in 祝砲状態');
+    assert.equal(tlSh.steps[2].extraStates.starResonanceByAttr['水']?.left, 0, 'Exiting 祝砲状態 clears remaining 星力共鳴[水] procs to 0');
+  }
+
+  // 4. Shino EX2 / EX2+ Unison>=2 神族/魔族 crit bonuses (+10% each, Water-only) & EX2+ Unison>=3 self-only +50% stun (live & synced manual)
+  {
+    const runShinoUnison = (partnerCards, skill = 'EX2+') => {
+      const sU = createDefaultState();
+      sU.teams[0].members[0] = { char: 'シノ', face: '楚々として艶やか', tier: 'C3', ...noEnch }; // 水/人間
+      partnerCards.forEach(([ch, fa], idx) => {
+        sU.teams[0].members[idx + 1] = { char: ch, face: fa, tier: 'C3', ...noEnch };
+      });
+      sU.teams[0].autoBaseStats = false;
+      sU.exLoop.members[0].startAwake = skill === 'EX2+';
+      sU.exLoop.timeline.steps = 2;
+      sU.exLoop.timeline.initExOverride = 400;
+      sU.exLoop.timeline.initPositions = [0, 0, 0, 0, 0];
+      sU.exLoop.timeline.defaultActions = ['EX2', '普攻', '普攻', '普攻', '普攻'];
+      const tlU = simulateTimeline(dbIndex, sU.teams[0], sU.exLoop, evaluateDamage(dbIndex, sU), sU.raid);
+      const liveU = evaluateTimelineDamage(dbIndex, sU, tlU, 1, { includeStepSummaries: false });
+      const synU = buildSyncedSkillRecords(dbIndex, tlU, [], 30, 1, sU.damage);
+      const smU = structuredClone(sU);
+      smU.skillRecords = synU.records;
+      smU.damage.sourceMode = 'manual';
+      synU.damageSnapshot.slots.forEach((v, j) => Object.assign(smU.damage.slots[j], v));
+      const manU = evaluateDamage(dbIndex, smU);
+      return {
+        liveCrit: [0, 1, 2].map((i) => liveU.charResults[i].critPct),
+        manCrit: [0, 1, 2].map((i) => manU.charResults[i].critPct),
+        liveStun: [0, 1, 2].map((i) => liveU.charResults[i].stunPct),
+        manStun: [0, 1, 2].map((i) => manU.charResults[i].stunPct),
+      };
+    };
+
+    // Solo Shino EX2+: no Unison>=2 -> crit +60% (210%), stun +0% (200%)
+    const solo = runShinoUnison([]);
+    assert.equal(solo.liveCrit[0], 210, 'Solo Shino EX2+ gets base +60% crit (210%)');
+    assert.equal(solo.manCrit[0], 210, 'Solo Shino EX2+ synced manual matches 210% crit');
+    assert.equal(solo.liveStun[0], 200, 'Solo Shino EX2+ gets 0% stun bonus (200%)');
+
+    // 2-unit Unison with 水/神族 (グロリア): 神族 present -> Water gets 60+10=70% (220%), still <3 Unison -> stun 200%
+    const uniGod = runShinoUnison([['グロリア', '大胆な晴れ着姿？']]);
+    assert.deepEqual(uniGod.liveCrit.slice(0, 2), [220, 220], '2-Unison with 神族 gives Water allies 220% crit');
+    assert.deepEqual(uniGod.manCrit.slice(0, 2), [220, 220], '2-Unison with 神族 synced manual matches 220% crit');
+    assert.equal(uniGod.liveStun[0], 200, '2-Unison does NOT trigger 3-Unison stun bonus');
+
+    // 3-unit Unison with 水/神族 (グロリア) + 雷/魔族 (アニマ): 神族+魔族 BOTH present -> Water gets 60+10+10=80% (230%), non-Water gets 150%, Shino ONLY gets +50% stun (250% vs 200%)!
+    const uniBoth = runShinoUnison([
+      ['グロリア', '大胆な晴れ着姿？'], // 水/神族
+      ['アニマ', '救世の錬金術師'], // 雷/魔族 (non-Water!)
+    ]);
+    assert.deepEqual(uniBoth.liveCrit, [230, 230, 150], '3-Unison with 神族+魔族 gives Water 230% crit and non-Water 150%');
+    assert.deepEqual(uniBoth.manCrit, [230, 230, 150], '3-Unison with 神族+魔族 synced manual matches [230, 230, 150]');
+    assert.deepEqual(uniBoth.liveStun, [250, 200, 200], '3-Unison EX2+ grants +50% stun strictly to Shino self (250%), NOT Water teammate');
+    assert.deepEqual(uniBoth.manStun, [250, 200, 200], '3-Unison EX2+ synced manual stun matches [250, 200, 200]');
   }
 });

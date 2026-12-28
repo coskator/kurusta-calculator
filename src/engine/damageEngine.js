@@ -1053,6 +1053,20 @@ function evaluateDynamicEffectParams(skillObj, eff, slotIndex, partyMeta, damage
   if (partyMeta.autoPrereqOn !== false && (cal.includes('前提:') || cal.includes('前提切替:'))) {
     const evalFormationPrereqText = (pTxt) => {
       if (!pTxt) return null;
+      const mUniRace = pTxt.match(/自身を含む(\d+)体以上ユニゾン時[（(]ユニゾン参加者に(神族|魔族|人間)含む[）)]/);
+      if (mUniRace) {
+        const reqN = Number(mUniRace[1]);
+        const reqRace = mUniRace[2];
+        return (
+          casterActive &&
+          (partyMeta.unisonCount || 0) >= reqN &&
+          partyMeta.slots.some((sl) => sl.validCard && sl.isUnisonParticipant && (sl.race1 === reqRace || sl.race2 === reqRace))
+        );
+      }
+      const mUniSelf = pTxt.match(/自身を含む(\d+)体以上ユニゾン時/);
+      if (mUniSelf) {
+        return casterActive && (partyMeta.unisonCount || 0) >= Number(mUniSelf[1]);
+      }
       const mDiffProf = pTxt.match(/異なるタイプの味方(?:を|が)(\d+)体以上/);
       if (mDiffProf) return (partyMeta.distinctProfessions || 0) >= Number(mDiffProf[1]);
       const mSameDemon = pTxt.match(/同じメイン属性の魔族の味方が(\d+)体以上/);

@@ -1178,16 +1178,24 @@ export function parseUniqueStateSpec(card) {
   if (awake.includes('星力結晶を付与')) {
     onEnterEffects.push({ kind: 'star_crystal', value: 100, label: '星力結晶(+100EX缓冲)' });
   }
-  // 3. Star Resonance [Thunder] 7% EX refund x3 (梨緒 水着 清麗状態, bonus limited to 2x per battle, active while in 清麗状態)
-  if (awake.includes('星力共鳴[雷]を付与')) {
+  // 3. Star Resonance [Thunder / Water / ...] 7% EX refund x3 (梨緒 水着 清麗状態 / シノ 新春 祝砲状態, limited to 2x per battle, cleared on exit)
+  const mStarRes = awake.match(/星力共鳴\[(炎|水|雷|光|闇)\]を付与/);
+  if (mStarRes) {
+    const srAttr = mStarRes[1];
+    const srKind = srAttr === '雷' ? 'star_resonance_thunder' : srAttr === '水' ? 'star_resonance_water' : `star_resonance_${srAttr}`;
     const srMax = bonusEffectMaxProcs || 2;
+    const mSrUses = awake.match(/星力共鳴\[(?:炎|水|雷|光|闇)\]を付与（(\d+)回発動まで）/);
+    const mSrPct = awake.match(/EX消費量の(\d+)[％%]増加/);
+    const srUses = mSrUses ? Number(mSrUses[1]) : 3;
+    const srPct = mSrPct ? Number(mSrPct[1]) : 7;
     onEnterEffects.push({
-      kind: 'star_resonance_thunder',
-      pct: 7,
-      uses: 3,
+      kind: srKind,
+      attr: srAttr,
+      pct: srPct,
+      uses: srUses,
       maxProcs: srMax,
-      clearOnExit: awake.includes('清麗状態中'),
-      label: `星力共鳴[雷](3次返耗7%EX/限${srMax}回)`,
+      clearOnExit: awake.includes(`${name}中`) || awake.includes('状態中'),
+      label: `星力共鳴[${srAttr}](${srUses}次返耗${srPct}%EX/限${srMax}回)`,
     });
   }
   // 3B. Limited-proc team barrier on enter (リーリア 初春プリズム: 7-hit barrier 7CT, 1x per battle)
@@ -1532,12 +1540,14 @@ function buildLimitedBonusProcSpec(limitedBonusEf) {
   const maxP = limitedBonusEf.maxProcs;
   const lblMap = {
     star_resonance_thunder: '已触星共鳴',
+    star_resonance_water: '已触星共鳴',
     enter_ex_by_subattr: '已触回EX',
     enter_rush_double: '已触R×2',
     enter_barrier: '已触屏障',
   };
   const descMap = {
     star_resonance_thunder: '星力共鳴[雷]（每次清麗状態最多触发3发，1战限2回，退出清麗状態时未用完的共鸣失效）',
+    star_resonance_water: '星力共鳴[水]（每次祝砲状態最多触发3发，1战限2回，退出祝砲状態时未用完的共鸣失效）',
     enter_ex_by_subattr: '移行直后副属性回EX（1战限1回）',
     enter_rush_double: '移行直后RUSH×2（1战限3回）',
     enter_barrier: '移行直后7回屏障（1战限1回）',
@@ -5135,6 +5145,10 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
   let starCrystalEx = 0;
   let starResonanceLeft = 0;
   let starResonanceOwnerIdx = -1;
+  const starResonanceByAttr = {};
+  const syncStarResonanceTotal = () => {
+    starResonanceLeft = Object.values(starResonanceByAttr).reduce((s, e) => s + (e.left || 0), 0);
+  };
   let luvineAttrBonusCt = 0;
   let liliaAttrBonusCt = 0;
   const godRemainingCt = [0, 0, 0, 0, 0];
@@ -5392,10 +5406,22 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
 
   const formatExtraStates = () => {
     const srOwner = members.findIndex((m) =>
-      m?.valid && m.uniqueState?.onEnterEffects?.some((e) => e.kind === 'star_resonance_thunder')
+      m?.valid && m.uniqueState?.onEnterEffects?.some((e) => String(e.kind || '').startsWith('star_resonance_'))
     );
     const srUs = srOwner >= 0 ? uniqueStates[srOwner] : null;
-    const srSpec = srUs?.spec?.onEnterEffects?.find((e) => e.kind === 'star_resonance_thunder') || null;
+    const srSpec = srUs?.spec?.onEnterEffects?.find((e) => String(e.kind || '').startsWith('star_resonance_')) || null;
+    const srByAttrSnap = {};
+    for (const [attr, e] of Object.entries(starResonanceByAttr)) {
+      const ownerUs = e.ownerIdx >= 0 ? uniqueStates[e.ownerIdx] : null;
+      const ownerSpec = ownerUs?.spec?.onEnterEffects?.find((ef) => ef.kind === e.kind) || null;
+      srByAttrSnap[attr] = {
+        left: e.left || 0,
+        procs: ownerUs ? ownerUs.effectProcs?.[e.kind] || 0 : 0,
+        maxProcs: ownerSpec ? ownerSpec.maxProcs || 2 : 2,
+        stateName: e.stateName || '',
+        char: e.ownerIdx >= 0 ? members[e.ownerIdx]?.char || '' : '',
+      };
+    }
     return {
       enlightenmentLv: enlightenment.ownerIdx >= 0 ? enlightenment.lv : 0,
       sashaMochi: sashaMochi.ownerIdx >= 0 ? sashaMochi.count : null,
@@ -5413,7 +5439,8 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
       gluttonyFeastStacks: gluttonyFeast.stacks.length,
       starCrystalEx,
       starResonanceLeft,
-      starResonanceProcs: srUs ? srUs.effectProcs?.star_resonance_thunder || 0 : 0,
+      starResonanceByAttr: srByAttrSnap,
+      starResonanceProcs: srUs && srSpec ? srUs.effectProcs?.[srSpec.kind] || 0 : 0,
       starResonanceMaxProcs: srSpec ? srSpec.maxProcs || 2 : 0,
     };
   };
@@ -5475,6 +5502,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
       if (ef.maxProcs && (us.effectProcs[ef.kind] || 0) >= ef.maxProcs) {
         const capNameMap = {
           star_resonance_thunder: '星力共鳴[雷]',
+          star_resonance_water: '星力共鳴[水]',
           enter_ex_by_subattr: '副属性回EX',
           enter_rush_double: 'RUSH×2',
           enter_barrier: `${ef.hits || 7}回屏障`,
@@ -5629,11 +5657,19 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
         notes.push(
           `星力結晶(+${ef.value}EX缓冲${u.maxExitsBeforeVanish ? ` · 限${u.maxExitsBeforeVanish}次第${enterNum}回` : ''})`
         );
-      } else if (ef.kind === 'star_resonance_thunder') {
+      } else if (String(ef.kind || '').startsWith('star_resonance_')) {
+        const srAttr = ef.attr || (ef.kind === 'star_resonance_water' ? '水' : '雷');
         us.effectProcs[ef.kind] = (us.effectProcs[ef.kind] || 0) + 1;
-        starResonanceLeft = ef.uses;
+        starResonanceByAttr[srAttr] = {
+          left: ef.uses || 3,
+          ownerIdx: idx,
+          pct: ef.pct || 7,
+          stateName: u.name,
+          kind: ef.kind,
+        };
         starResonanceOwnerIdx = idx;
-        notes.push(`星力共鳴[雷]×${ef.uses}(${us.effectProcs[ef.kind]}/${ef.maxProcs || 2})`);
+        syncStarResonanceTotal();
+        notes.push(`星力共鳴[${srAttr}]×${ef.uses || 3}(${us.effectProcs[ef.kind]}/${ef.maxProcs || 2})`);
       } else if (ef.kind === 'enter_barrier') {
         us.effectProcs[ef.kind] = (us.effectProcs[ef.kind] || 0) + 1;
         notes.push(`${ef.hits || 7}回屏障(${ef.durationCt || 7}CT, ${us.effectProcs[ef.kind]}/${ef.maxProcs || 1})`);
@@ -7268,12 +7304,17 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
                   gluttonyFeast.stacks.push(10);
                 }
               }
-              // Star Resonance [Thunder] (梨緒 水着 清麗状態): Thunder main-attr EX refunds 7% of spent EX (up to 3x while 清麗状態 active, 2x grants per battle)
-              if (starResonanceLeft > 0 && (m.attribute === '雷' || m.god) && spent > 0) {
-                const refEx = Math.round(spent * 0.07);
-                starResonanceLeft--;
-                skillOnlyExGain += refEx;
-                skGainNotes.push(`星共鳴+${refEx}(余${starResonanceLeft})`);
+              // Star Resonance [Attr] (梨緒 水着 清麗状態 [雷] / シノ 新春 祝砲状態 [水]): main-attr matching EX refunds pct% of spent EX
+              if (spent > 0) {
+                for (const [srAttr, srEntry] of Object.entries(starResonanceByAttr)) {
+                  if (srEntry.left > 0 && (m.attribute === srAttr || m.god)) {
+                    const refEx = Math.round(spent * ((srEntry.pct || 7) / 100));
+                    srEntry.left--;
+                    syncStarResonanceTotal();
+                    skillOnlyExGain += refEx;
+                    skGainNotes.push(`星共鳴+${refEx}(${srAttr}余${srEntry.left})`);
+                  }
+                }
               }
               if (isDebuffSkill(sk, castEffectCtx)) {
                 usedDebuffEx = true;
@@ -7913,20 +7954,23 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
           if (us.spec.name === '暴食状態' && gluttonyFeast.active) {
             gluttonyFeast.stacks.push(10);
           }
-          // 梨緒「清麗なる水着姿」: 星力共鳴[雷] is granted "清麗状態中" (up to 3 procs); clear any leftover procs when exiting 清麗状態
-          if (
-            starResonanceOwnerIdx === i &&
-            starResonanceLeft > 0 &&
-            us.spec.onEnterEffects.some((e) => e.kind === 'star_resonance_thunder' && e.clearOnExit)
-          ) {
-            const lost = starResonanceLeft;
-            starResonanceLeft = 0;
-            awakeEvents.push({
-              slotIdx: i,
-              char: m.char,
-              stateName: '星力共鳴[雷]',
-              text: `清麗状態解除，剩余 ${lost} 次星力共鳴失效`,
-            });
+          // 星力共鳴[雷/水]: granted while awake state active; clear any leftover procs when exiting that state
+          for (const [srAttr, srEntry] of Object.entries(starResonanceByAttr)) {
+            if (
+              srEntry.ownerIdx === i &&
+              srEntry.left > 0 &&
+              us.spec.onEnterEffects.some((e) => e.kind === srEntry.kind && e.clearOnExit)
+            ) {
+              const lost = srEntry.left;
+              srEntry.left = 0;
+              syncStarResonanceTotal();
+              awakeEvents.push({
+                slotIdx: i,
+                char: m.char,
+                stateName: `星力共鳴[${srAttr}]`,
+                text: `${srEntry.stateName || us.spec.name}解除，剩余 ${lost} 次星力共鳴失效`,
+              });
+            }
           }
           if (us.spec.shrinkMaxOnExit) us.maxGauge = Math.max(1, us.maxGauge - 1);
           if (us.spec.maxExitsBeforeVanish) {
@@ -8356,7 +8400,8 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
           const maxSig = u.spec.shrinkMaxOnExit ? `m${u.maxGauge}` : '';
           return `${u.vanished ? 'V' : u.active ? '1' : '0'}${exitSig}${procSig}${maxSig}`;
         })
-        .join('') + `|c${starCrystalEx > 0 ? 1 : 0}r${starResonanceLeft}|${curLimitedUseSig}`;
+        .join('') +
+      `|c${starCrystalEx > 0 ? 1 : 0}r${Object.entries(starResonanceByAttr).sort().map(([a, e]) => `${a}${e.left}`).join(',') || starResonanceLeft}|${curLimitedUseSig}`;
     const curCooldownSig = skillCooldownUntilCt
       .map((c) => `${Math.max(0, c.EX1 - totalCt)}/${Math.max(0, c.EX2 - totalCt)}`)
       .join('|');
@@ -9035,6 +9080,18 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
       const gCnt = members.filter((mm) => mm?.valid && memberMatchesSingleTag(mm, '守護天使')).length;
       if (eff.slot === 1 && eff.type === '易伤') return gCnt >= 2;
       if (eff.slot === 2 && eff.type === '标记') return gCnt >= 5;
+    }
+    if (title === '楚々として艶やか' && baseSkill.startsWith('EX2')) {
+      const uniIds = Array.isArray(cast.unisonSlotIndices) ? cast.unisonSlotIndices : [];
+      const cal = String(eff.caliber || '');
+      const mUniRace = cal.match(/自身を含む(\d+)体以上ユニゾン時[（(]ユニゾン参加者に(神族|魔族|人間)含む[）)]/);
+      if (mUniRace) {
+        const reqN = Number(mUniRace[1]);
+        const reqRace = mUniRace[2];
+        return uniIds.length >= reqN && uniIds.some((si) => members[si]?.valid && memberMatchesSingleTag(members[si], reqRace));
+      }
+      const mUniSelf = cal.match(/自身を含む(\d+)体以上ユニゾン時/);
+      if (mUniSelf) return uniIds.length >= Number(mUniSelf[1]);
     }
     return true;
   };

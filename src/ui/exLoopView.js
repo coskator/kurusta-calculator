@@ -987,7 +987,17 @@ export function renderExLoopPage(ctx) {
         if (st.extraStates?.collapse) statusTags.push(`<span class="badge badge-blue" style="font-size:10px;padding:0 4px" title="レイラ 崩壊LV${st.extraStates.collapse.lv}（值${st.extraStates.collapse.val}，余${st.extraStates.collapse.remainingCt}CT）">崩${st.extraStates.collapse.lv}</span>`);
         if (st.extraStates?.flameZone) statusTags.push(`<span class="badge badge-red" style="font-size:10px;padding:0 4px" title="煌嶺 焔界展开中（余${st.extraStates.flameZone.remainingCt}CT）">焔界</span>`);
         if (st.extraStates?.overRush) statusTags.push(`<span class="badge badge-green" style="font-size:10px;padding:0 4px" title="リィベル オーバーラッシュ生效中（余${st.extraStates.overRush.remainingCt}CT）">超R</span>`);
-        if (st.extraStates?.starResonanceLeft > 0) statusTags.push(`<span class="badge badge-cyan" style="font-size:10px;padding:0 4px" title="梨緒【水着】 星力共鳴[雷]生效中（本轮余${st.extraStates.starResonanceLeft}发返耗7%EX，本战已触发${st.extraStates.starResonanceProcs}/${st.extraStates.starResonanceMaxProcs || 2}回；退出清麗状態时失效）">⚡共鳴×${st.extraStates.starResonanceLeft}</span>`);
+        const srMap = st.extraStates?.starResonanceByAttr || {};
+        const srActiveEntries = Object.entries(srMap).filter(([, info]) => (info?.left || 0) > 0);
+        if (srActiveEntries.length > 0) {
+          for (const [attr, info] of srActiveEntries) {
+            statusTags.push(
+              `<span class="badge badge-cyan" style="font-size:10px;padding:0 4px" title="${esc(info.char || '')} 星力共鳴[${esc(attr)}]生效中（本轮余${info.left}发返耗7%EX，本战已触发${info.procs}/${info.maxProcs || 2}回；退出${esc(info.stateName || '覚醒状態')}时失效）">${esc(attr)}共鳴×${info.left}</span>`
+            );
+          }
+        } else if (st.extraStates?.starResonanceLeft > 0) {
+          statusTags.push(`<span class="badge badge-cyan" style="font-size:10px;padding:0 4px" title="星力共鳴生效中（本轮余${st.extraStates.starResonanceLeft}发返耗7%EX，本战已触发${st.extraStates.starResonanceProcs}/${st.extraStates.starResonanceMaxProcs || 2}回）">共鳴×${st.extraStates.starResonanceLeft}</span>`);
+        }
         (st.uniqueStateAfter || []).forEach((ua, idx) => {
           const unit = members[idx];
           const seisha = unit?.char === '聖沙' && unit.face === 'サマーエクラエル';
