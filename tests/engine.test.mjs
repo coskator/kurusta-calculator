@@ -8083,11 +8083,11 @@ test('v3.1.9 Codex re-review fixes (01 steady charge-grant gates, 02 Shizuha con
     return { tl, syn, live, manual };
   };
 
-  // 01. Steady charge-grant gates match live timeline (トリシャ fire>=3, 閃 caster charged, フェリシー overheal, シノ human>=3)
+  // 01. Steady charge grants match live timeline (トリシャ fire>=3, 閃 unconditional since 2026-12-28, フェリシー overheal, シノ human>=3)
   {
     const ar = ['アルテ', '天才美少女藝術家'];
     const cases = [
-      [['閃', '氷剣藤花'], 'EX2', false, 64],
+      [['閃', '氷剣藤花'], 'EX2', false, 80],
       [['トリシャ', '水着フレンズ'], 'EX2', false, 64],
       [['トリシャ', '水着フレンズ'], 'EX2', true, 64],
       [['フェリシー', '星選の祓魔師'], 'EX1', false, 64],

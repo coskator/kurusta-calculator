@@ -1,8 +1,8 @@
 {
   "fetchedAt": "2026-12-28",
   "definition": "LV100 + 親愛度LV30 + ★5 + コアLV3 (不含装备/饰品；已对 Wiki 遗漏 Core3 的旧表自动补正)",
-  "total": 304,
-  "wikiMaxCount": 304,
+  "total": 305,
+  "wikiMaxCount": 305,
   "formulaFallbackCount": 0,
   "core3CorrectedCount": 17,
   "byKey": {
@@ -9435,7 +9435,7 @@
       "source": "wiki_max_core3",
       "wikiKey": "祝祭のフィクサー|ヴィーナス"
     },
-    "グロリア|大胆な晴れ着姿？": {
+    "大胆な晴れ着姿？|グロリア": {
       "wikiNo": "081002",
       "title": "大胆な晴れ着姿？",
       "char": "グロリア",
@@ -9466,7 +9466,7 @@
       "core3Corrected": [],
       "source": "wiki_max_core3"
     },
-    "シノ|楚々として艶やか": {
+    "楚々として艶やか|シノ": {
       "wikiNo": "120002",
       "title": "楚々として艶やか",
       "char": "シノ",

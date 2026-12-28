@@ -3,7 +3,7 @@
 
 export const APP_AUTHOR = '科斯卡特';
 export const APP_AUTHOR_HANDLE = 'Coskat';
-export const APP_VERSION = '3.3.1';
+export const APP_VERSION = '3.3.3';
 export const DATA_DATE = '2026-12-28';
 
 export const ATTRIBUTES = ['炎', '水', '雷', '光', '闇'];
@@ -819,7 +819,7 @@ export function floorSafe(val) {
 
 // ============================================================
 // Star-level Unique Abilities (ユニークアビリティ: ★3 / ★4 / ★5)
-// Verified 302/302 against twinklestarknights.wikiru.jp (37 star-UA cards + クロト《厄災》 LV1 sub-race).
+// Coverage is checked against data/wiki_unique_abilities.json, including クロト《厄災》 LV1 sub-race.
 // NOTE: Existing database.json `[EX]` skill/state values already assume ★5 + maxed accessory + Lv10 skills.
 // Therefore `deltaFrom5` arrays are indexed by starIndex = star - 3: [★3, ★4, ★5] where ★5 = 0.
 // ============================================================

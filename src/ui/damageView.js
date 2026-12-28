@@ -18,6 +18,42 @@ function fmtCompact(n) {
   return fmtNum(v);
 }
 
+function renderEnemyNotes(res, team) {
+  const count = res.enemyCountGlobal;
+  const inputs = res.enemyNotes.slice(0, count).map((notes, i) => {
+    const selected = i + 1 === res.targetGlobalNum;
+    return `<label class="dmg-note-field${selected ? ' is-target' : ''}">
+      <span>敌${i + 1}${selected ? '·目标' : ''}</span>
+      <input type="number" min="0" step="any" inputmode="decimal" placeholder="空"
+        id="dmg-note-${i}" data-dmg-enemy-notes="${i}" value="${esc(notes)}"
+        aria-label="敌${i + 1} ノーツ${selected ? '（当前目标）' : ''}"${selected ? ' aria-current="true"' : ''}>
+    </label>`;
+  }).join('');
+  const results = res.charResults.filter((c) => c.slot.activeSkill?.notesRate && c.perEnemy.some((e) => e.hitMask));
+  const showSasha = team.members.some((m) => m?.char === 'サーシャ' && m.face === '夏のお姉ちゃん♪');
+  const breakdown = results.map((c) => {
+    const hits = c.perEnemy.filter((e) => e.hitMask);
+    return `<div class="dmg-note-result" data-dmg-note-slot="${c.index}">
+      <strong>${c.index + 1} 号位 · 泳装莎夏 EX2</strong>
+      <span>${c.enemyCount !== count ? `本槽覆盖 ${c.enemyCount} 敌 · ` : ''}目标敌${c.targetEnemy} · 命中 ${hits.length} 敌</span>
+      <div class="dmg-note-rates">${hits.map((e) => `<div data-dmg-note-enemy="${e.enemy - 1}" data-rate="${e.skillRate}" data-band="${e.notesBoosted ? 'boosted' : 'base'}">
+        <span>敌${e.enemy} · ${e.notes === '' ? '空' : esc(e.notes)}</span>
+        <b>${e.notesBoosted ? '强化' : '基础'} ${e.skillRate}%</b>
+      </div>`).join('')}</div>
+    </div>`;
+  }).join('');
+  return `<section class="dmg-enemy-notes" aria-label="敌方ノーツ">
+    <div class="dmg-notes-inputs">
+      <div><strong>敌方ノーツ</strong><span>留空表示未知，0 为有效值</span></div>
+      <div class="dmg-note-fields">${inputs}</div>
+    </div>
+    ${showSasha ? '<p>泳装莎夏 EX2 对目标及左右各两格内的敌人分别判定。ノーツ为 0～10 时按 675%，其余按 450%。</p>' : ''}
+    <div id="dmg-note-breakdown">${breakdown}</div>
+    ${team.members.some((m) => ['降誕の聖夜竜', 'カリスマ藝術家'].includes(m?.face))
+      ? '<p>帯電（≥23）和百合の花（≥12）只看选中目标的ノーツ，强化版沿用原有判定。</p>' : ''}
+  </section>`;
+}
+
 export function renderDamagePage(ctx) {
   const { dbIndex, state, damageEval, timelineForDamage, syncDiffNotice } = ctx;
   const dmg = state.damage;
@@ -288,12 +324,12 @@ export function renderDamagePage(ctx) {
         <tbody>
           ${res.charResults
             .map((c) => {
-              const tgtIdx = Math.max(0, (Number((dmg.target || '敌3').replace('敌', '')) || 3) - 1);
+              const tgtIdx = (c.targetEnemy || res.targetGlobalNum) - 1;
               const pe = c.perEnemy[tgtIdx] || { markPct: 0, vulnPct: 0 };
               const cZh = c.slot?.char && dbIndex.getCharZh ? dbIndex.getCharZh(c.slot.char) : '';
               return `<tr>
                 <td title="${esc(c.slot.char || '空位')}${cZh && cZh !== c.slot.char ? `（${esc(cZh)}）` : ''}"><strong>${esc(c.slot.char || '空位')}</strong>${cZh && cZh !== c.slot.char ? ` <span class="zh-sub-inline">${esc(cZh)}</span>` : ''}</td>
-                <td class="mono text-right">${c.skillTotalRate}% × ${c.skillHits} (${esc(c.skillRange)}${c.slot?._unknownRange ? (c.skillRange === 'ノーツ范围' ? ' ⚠️按目标估算(R3按范围)' : ' ⚠️按单体估算') : ''})</td>
+                <td class="mono text-right">${c.slot.activeSkill?.notesRate ? `目标敌${c.targetEnemy} · ` : ''}${c.skillTotalRate}% × ${c.skillHits} (${esc(c.skillRange)}${c.slot?._unknownRange ? (c.skillRange === 'ノーツ范围' ? ' ⚠️按目标估算(R3按范围)' : ' ⚠️按单体估算') : ''})</td>
                 <td class="mono text-right">${c.rushPct}%</td>
                 <td class="mono text-right">${c.critPct}%</td>
                 <td class="mono text-right">${c.elemPct}%</td>
@@ -533,20 +569,19 @@ export function renderDamagePage(ctx) {
         <label>阵容: <select id="sel-active-team" class="sel-sm">${teamOptions}</select></label>
         <label>敌人数:
           <select class="sel-sm" data-dmg-global="enemyCount">
-            ${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${Number(dmg.enemyCount) === n ? 'selected' : ''}>${n}</option>`).join('')}
+            ${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${res.enemyCountGlobal === n ? 'selected' : ''}>${n}</option>`).join('')}
           </select>
         </label>
         <label>攻击目标:
           <select class="sel-sm" data-dmg-global="target">
-            ${Array.from({ length: Math.max(1, Math.min(5, Number(dmg.enemyCount) || 5)) }, (_, idx) => `敌${idx + 1}`).map((t) => `<option value="${t}" ${`敌${res.targetGlobalNum}` === t ? 'selected' : ''}>${t}</option>`).join('')}
+            ${Array.from({ length: res.enemyCountGlobal }, (_, idx) => `敌${idx + 1}`).map((t) => `<option value="${t}" ${`敌${res.targetGlobalNum}` === t ? 'selected' : ''}>${t}</option>`).join('')}
           </select>
         </label>
-        <label title="用于基础版 EX2/EX2+ 的敌方ノーツ判定（≥23触发マハムート帯電；≥12触发ラファエロ百合の花）；若直接选用 EX2（强化）/EX2+（强化）则默认生效">目标ノーツ:
-          <input type="number" min="0" placeholder="空" class="num-xs" data-dmg-global="targetNotes" value="${dmg.targetNotes ?? ''}">
-        </label>
       </div>
+      ${renderEnemyNotes(res, team)}
     </div>
 
+    <div id="dmg-results">
     ${legacyEhBannerHtml}
     ${timelineBannerHtml}
 
@@ -706,6 +741,7 @@ export function renderDamagePage(ctx) {
       </div>
       ${advHtml}
       ${detailsHtml}
+    </div>
     </div>
   `;
 }

@@ -3,22 +3,27 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { APP_VERSION, DATA_DATE } from '../src/engine/constants.js';
+import { CHANGELOG_ENTRIES } from '../src/changelog.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = path.resolve(__dirname, '..');
 const ROOT_DIR = path.resolve(WEB_DIR, '..');
 const SRC = path.join(WEB_DIR, 'src');
 const DIST = path.join(WEB_DIR, 'dist');
-fs.mkdirSync(DIST, { recursive: true });
 
 const MODULE_ORDER = [
   'engine/constants.js',
+  'engine/enemyNotes.js',
   'engine/damageEngine.js',
   'engine/raidEngine.js',
   'engine/exLoopEngine.js',
   'state.js',
   'changelog.js',
   'ui/gearView.js',
+  'ui/searchInput.js',
+  'ui/sisterFilters.js',
+  'ui/sisterPicker.js',
   'ui/exLoopView.js',
   'ui/damageView.js',
   'ui/teamSkillView.js',
@@ -63,7 +68,13 @@ new Function(bundleJs);
 
 const pkg = JSON.parse(fs.readFileSync(path.join(WEB_DIR, 'package.json'), 'utf8'));
 const css = fs.readFileSync(path.join(SRC, 'styles.css'), 'utf8');
-const dbJson = JSON.stringify(JSON.parse(fs.readFileSync(path.join(WEB_DIR, 'data/database.json'), 'utf8')));
+// The workspace root may also contain a historical database. Only accept the versioned Web source.
+const db = JSON.parse(fs.readFileSync(path.join(WEB_DIR, 'data/database.json'), 'utf8'));
+if (db.version !== pkg.version || db.version !== APP_VERSION || db.dataDate !== DATA_DATE ||
+    CHANGELOG_ENTRIES[0]?.version !== db.version || CHANGELOG_ENTRIES[0]?.date !== db.builtAt) {
+  throw new Error('Web database, package, app and changelog metadata must agree before bundling.');
+}
+const dbJson = JSON.stringify(db);
 const tpl = fs.readFileSync(path.join(SRC, 'index.template.html'), 'utf8');
 
 const html = tpl
@@ -80,6 +91,7 @@ const outDist = path.join(DIST, 'index.html');
 const isMonorepoWorkspace = fs.existsSync(path.join(ROOT_DIR, '.クルスタ_简化版.ref'));
 const outRoot = path.join(ROOT_DIR, `クルスタ伤害计算器ver${pkg.version}.html`);
 const outAndroidAssets = path.join(ROOT_DIR, 'kurusta-android', 'app', 'src', 'main', 'assets');
+fs.mkdirSync(DIST, { recursive: true });
 fs.writeFileSync(outDist, html, 'utf8');
 if (isMonorepoWorkspace) {
   fs.writeFileSync(outRoot, html, 'utf8');

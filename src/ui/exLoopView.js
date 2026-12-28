@@ -2,6 +2,7 @@
 // Single-screen workflow: compact 5-slot + Sister control strip -> live summary & EX curve -> step-by-step interactive axis
 import { analyzeSteadyLoop, buildLoopMembers, getSisterCounterSpec, isAbyssMember, simulateTimeline } from '../engine/exLoopEngine.js';
 import { resolveRaidTimelinePlan } from '../engine/raidEngine.js';
+import { renderSisterPickerButton } from './sisterPicker.js';
 import { ATTRIBUTES, EX_GAUGE_MAX, GROWTH_TIER_KEYS, RACES, formatSisterBaseAtkBadge } from '../engine/constants.js';
 import { renderAbyssSettings } from './gearView.js';
 
@@ -559,16 +560,17 @@ export function renderExLoopPage(ctx) {
       const trigTxt = (sisObj?.triggerZh || sp?.triggerLabel || sisObj?.trigger || '').replace(/;&br/g, ' / ').trim();
       const trigRaw = (sisObj?.trigger || '').replace(/;&br/g, ' / ').trim();
 
-      const gaugeShort = sp ? String(sp.chargeSpeed.raw || '').replace(/\(估\)/g, '') : '';
+      const gaugeShort = sp?.chargeSpeed.raw || '';
       return `<div class="ex-sis-pill">
         <div class="ex-sis-head">
           <div class="ex-sis-select-wrap">
             <span class="ex-sis-slot-tag">S${si + 1}</span>
             <select class="sel-sm" style="padding:2.5px 20px 2.5px 6px;font-size:11.5px" data-team-sister="${field}" title="${esc(sisFullTitle)}">${opts}</select>
+            ${renderSisterPickerButton(field)}
           </div>
           <div class="ex-sis-meta-right">
             ${sisCounterHtml}
-            ${sp ? `<span class="ex-sis-gauge-pill" title="实测槽上限 ${sp.chargeSpeed.maxGauge}（${esc(sp.chargeSpeed.raw)}）：普攻+15.5 / EX+15.5 / 合击+4.5">槽${sp.chargeSpeed.maxGauge}${gaugeShort ? `·${esc(gaugeShort)}` : ''}</span>` : ''}
+            ${sp ? `<span class="ex-sis-gauge-pill" title="${sp.chargeSpeed.estimated ? '估算' : '实测'}槽上限 ${sp.chargeSpeed.maxGauge}（${esc(sp.chargeSpeed.raw)}）：普攻+15.5 / EX+15.5 / 合击+4.5">槽${sp.chargeSpeed.maxGauge}${gaugeShort ? `·${esc(gaugeShort)}` : ''}</span>` : ''}
           </div>
         </div>
         ${

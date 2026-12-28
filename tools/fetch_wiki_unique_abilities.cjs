@@ -1,13 +1,13 @@
-// Fetch all 302 character pages from twinklestarknights.wikiru.jp and extract
+// Fetch character pages from twinklestarknights.wikiru.jp and extract
 // 星级固有能力 (ユニークアビリティ: ★3 / ★4 / ★5) plus skill LV10 reference texts.
 // Supports incremental resume via kurusta-web/data/wiki_unique_abilities.json.
 const fs = require('fs');
 const path = require('path');
 const { chromium } = require('C:/Users/Coskat/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
 
-const ROOT = path.resolve(__dirname, '../..');
-const DB_PATH = path.join(ROOT, 'kurusta-web/data/database.json');
-const OUT_PATH = path.join(ROOT, 'kurusta-web/data/wiki_unique_abilities.json');
+const DATA_DIR = path.resolve(__dirname, '../data');
+const DB_PATH = path.join(DATA_DIR, 'database.json');
+const OUT_PATH = path.join(DATA_DIR, 'wiki_unique_abilities.json');
 
 const FORCE = process.argv.includes('--force');
 const CONCURRENCY = 6;

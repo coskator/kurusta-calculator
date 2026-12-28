@@ -16,6 +16,7 @@ import {
   resolveMemberEquipment,
   roundUp,
 } from './constants.js';
+import { resolveEnemyTargets } from './enemyNotes.js';
 
 export function normalizeExtraHitsSkillTag(skillName) {
   return String(skillName || '')
@@ -166,12 +167,6 @@ export function buildDbIndex(db) {
   };
 }
 
-function parseEnemyNum(targetStr) {
-  if (!targetStr || targetStr === '不出手') return 0;
-  const m = String(targetStr).match(/敌(\d+)/);
-  return m ? Number(m[1]) : 0;
-}
-
 function splitBelonging(bel) {
   if (!bel || bel === '无' || bel === '所属なし') return ['无', '无'];
   const parts = String(bel).split('/');
@@ -304,10 +299,36 @@ export function calcHitMask(rangeStr, targetEnemy, enemyCount, k) {
   return k === targetEnemy ? 1 : 0;
 }
 
-function parseNumericTargetNotes(raw) {
-  if (raw === '' || raw == null) return null;
-  const n = Number(raw);
-  return Number.isFinite(n) ? n : null;
+// Manual and EX use the same hit mask, per-lane rate and rounding. The headline
+// multiplier follows the slot's actual target after its enemy-count override.
+function calculateSkillByEnemy({
+  skill, skillRange, skillHits, rate, varBonus, tgtNum, enemyCount, enemyNotes,
+  effAtk, otherMult, mechCut, enemyRed, effectAt,
+}) {
+  const rule = skill?.notesRate;
+  const perEnemy = [];
+  let skillBaseRate = rate;
+  let rawSkillSum = 0;
+  for (let k = 1; k <= 5; k++) {
+    const hitMask = skill ? calcHitMask(skillRange, tgtNum, enemyCount, k) : 0;
+    const notes = enemyNotes[k - 1];
+    const notesBoosted = Boolean(hitMask && rule && notes !== '' && notes <= rule.maxNotes);
+    const baseRate = notesBoosted ? rule.rate : rate;
+    if (k === tgtNum) skillBaseRate = baseRate;
+    const skillRate = hitMask ? baseRate + varBonus : 0;
+    const markPct = effectAt('标记', k - 1);
+    const vulnPct = effectAt('易伤', k - 1) - enemyRed;
+    const debuffMultPct = ((100 + markPct) / 100) * ((100 + vulnPct) / 100) * 100;
+    const perHitRaw = effAtk * (skillRate / 100) * otherMult * (debuffMultPct / 100);
+    const perHitAfterCut = perHitRaw <= 0 ? 0 : mechCut >= 100 ? 1 : (perHitRaw * (100 - mechCut)) / 100;
+    const dmgRaw = perHitAfterCut * skillHits * hitMask;
+    rawSkillSum += dmgRaw;
+    perEnemy.push({ enemy: k, hitMask, notes, notesBoosted, skillRate, markPct, vulnPct, debuffMultPct, dmgRaw });
+  }
+  const skillMin = roundUp(rawSkillSum);
+  const skillExp = mechCut >= 100 ? skillMin : roundUp(rawSkillSum * 1.005);
+  const skillMax = mechCut >= 100 ? skillMin : roundUp(rawSkillSum * 1.01);
+  return { skillBaseRate, skillTotalRate: skillBaseRate + varBonus, skillMin, skillExp, skillMax, perEnemy };
 }
 
 // Resolve debuff/mark enemy range when the debuff clause range differs from the skill's attack range
@@ -438,7 +459,7 @@ export function resolveSkillHealSpec(sk) {
   }
 
   // If database already has a populated heal spec with valid tags (or no tag-scaling clause), trust it
-  if (sk.heal && sk.heal.base > 0) {
+  if (sk.heal && (sk.heal.base > 0 || (sk.heal.base === 0 && sk.heal.coef > 0))) {
     const hasTag = Boolean(sk.heal.tag1 || sk.heal.tag2);
     if (hasTag || !(sk.heal.coef > 0)) {
       return { ...sk.heal, byDistinctAttr: false };
@@ -468,7 +489,7 @@ export function resolveSkillHealSpec(sk) {
     }
   }
 
-  // Pure tag-count recovery without base (e.g. レミカ|電撃熱唱の歌姫 EX1: 雷属性の味方の数×20.1％回復)
+  // Pure tag-count recovery without base (e.g. レミカ|電撃熱唱の歌姫 EX1)
   const mTagOnly = normTxt.match(/(?:味方の)?HP(?:を)?([^/。]+?)の味方の数×(\d+(?:\.\d+)?)％回復/);
   if (mTagOnly) {
     const grp = mTagOnly[1] || '';
@@ -1607,7 +1628,7 @@ function evaluateDynamicEffectParams(skillObj, eff, slotIndex, partyMeta, damage
     // base `EX2` / `EX2+` check targetNotes >= 23.
     if (title === '降誕の聖夜竜' && baseSkill.startsWith('EX2') && eff.slot === 2) {
       if (isBaseVariant) {
-        const tNotes = parseNumericTargetNotes(damageState.targetNotes);
+        const tNotes = damageState.targetNotes;
         if (!(tNotes != null && tNotes >= 23)) {
           value = 0;
         }
@@ -1778,7 +1799,7 @@ function evaluateDynamicSkillRate(skillObj, partyMeta, damageState, dbIndex) {
           ? Number(damageState.castEnemyStatusCounts.百合 || 0) >= 1
           : false;
       if (hasLily) {
-        const tNotes = parseNumericTargetNotes(damageState.targetNotes);
+        const tNotes = damageState.targetNotes;
         const isFlower = tNotes != null && tNotes >= 12;
         if (baseSkill === 'EX2') rate = isFlower ? 660 : 630;
         else rate = isFlower ? 855 : 795;
@@ -1883,15 +1904,10 @@ export function resolveAutoExtraHits(skillObj, ctx = {}) {
  */
 export function evaluateDamage(dbIndex, state) {
   const team = state.teams[state.activeTeamIndex] || state.teams[0];
-  const dmg = state.damage;
+  const { enemyCountGlobal, targetGlobalNum, targetClampedFrom, enemyNotes, targetNotes } = resolveEnemyTargets(state.damage);
+  const dmg = { ...state.damage, targetNotes };
   const sp = state.skillSpecial || {};
   const records = state.skillRecords || [];
-
-  const enemyCountGlobal = Math.max(1, Math.min(5, Math.floor(Number(dmg.enemyCount) || 5)));
-  const targetGlobal = dmg.target || '敌3';
-  const rawTargetNum = parseEnemyNum(targetGlobal);
-  const targetClampedFrom = rawTargetNum > enemyCountGlobal ? rawTargetNum : null;
-  const targetGlobalNum = Math.min(enemyCountGlobal, Math.max(1, rawTargetNum));
 
   // 1. Resolve 5 party member identities & basic metadata
   const slots = [];
@@ -2125,9 +2141,15 @@ export function evaluateDamage(dbIndex, state) {
   let healDriveTotalHeal = 0;
   let healDriveTotalLayers = 0;
   const healUsedBySkill = new Map();
-  if (healDriveOn) {
+  if (hasNewYearAna) {
     for (const rec of records) {
       if (!rec.char || !rec.face || !rec.skill) continue;
+      // 25CT ATK layers can outlast 賀正状態, and a mixed skill's own ATK
+      // buff may remain after its Heal Drive layers have expired. Manual
+      // edits clear _syncSource, restoring the ordinary state + uses rule.
+      const syncedLayers = rec._syncSource === 'exloop' ? rec._syncMeta?.healDriveUses : null;
+      const hasSyncedLayers = Number.isInteger(syncedLayers) && syncedLayers >= 0;
+      if (hasSyncedLayers ? syncedLayers === 0 : !healDriveOn) continue;
       const casterSlot = slots.find((s) => s.validCard && s.char === rec.char && s.face === rec.face);
       if (!casterSlot || casterSlot.profession !== 'ヒール') continue;
       const skKey = `${rec.char}|${rec.face}|${rec.skill}`;
@@ -2137,7 +2159,7 @@ export function evaluateDamage(dbIndex, state) {
       const uses = rec.uses === '' || rec.uses == null ? 1 : Math.max(0, Number(rec.uses) || 0);
       if (uses <= 0) continue;
       const prior = healUsedBySkill.get(skKey) || 0;
-      const layers = Math.min(uses, Math.max(0, healCapPerSkill - prior));
+      const layers = Math.min(uses, hasSyncedLayers ? syncedLayers : uses, Math.max(0, healCapPerSkill - prior));
       healUsedBySkill.set(skKey, prior + layers);
       if (layers <= 0) continue;
       const perCastHeal = calcPerCastHealPct(healSpec, slots, totalAttrCount);
@@ -2572,7 +2594,7 @@ export function evaluateDamage(dbIndex, state) {
     const tgtNum = s.acting ? Math.min(enemyCount, targetGlobalNum) : 0;
 
     const baseAtk = roundUp(s.baseAtk); // tok=0 in v2.x
-    const skillAtkBuff = sumEffect('加攻', i) + (healDriveOn ? healDriveAtk : 0);
+    const skillAtkBuff = sumEffect('加攻', i) + healDriveAtk;
     const selfAtkAdd = Number(ds.selfAtkBuff) || 0;
     const chargeAdd = ds.charge === '有' ? 50 : 0;
     const totalAtkPct = selfAtkAdd + chargeAdd + skillAtkBuff;
@@ -2580,12 +2602,12 @@ export function evaluateDamage(dbIndex, state) {
     const effAtk = roundUp(baseAtk * atkMult);
 
     // Skill multiplier & variable bonus
-    let skillBaseRate = 0;
+    let rate = 0;
     let varBonus = 0;
     let skillHits = 0;
     let skillRange = '无';
     if (s.activeSkill) {
-      skillBaseRate = evaluateDynamicSkillRate(s.activeSkill, partyMeta, dmg, dbIndex);
+      rate = evaluateDynamicSkillRate(s.activeSkill, partyMeta, dmg, dbIndex);
       const vt = s.activeSkill.varType;
       if (vt && s.activeSkill.varCoef) {
         const refInput =
@@ -2646,7 +2668,6 @@ export function evaluateDamage(dbIndex, state) {
       s._extraHitsInvalid = extraHitsInvalid;
       s._unknownRange = s.activeSkill.rate > 0 && !isKnownAttackRange(skillRange);
     }
-    const skillTotalRate = skillBaseRate + varBonus;
 
     // Multipliers (including all damage Over-Enchants: 暴伤+50%, 克制+35%, 眩晕+50%, 合击+300%)
     const rushPct = calcRushPercent(ds.rush ?? 101);
@@ -2695,32 +2716,10 @@ export function evaluateDamage(dbIndex, state) {
     const unisonMechCut = mcInfo.unisonMechCut;
     const enemyRed = Number(ds.enemyReduction) || 0;
 
-    // Per-enemy breakdown (k = 1..5)
-    const perEnemy = [];
-    let rawSkillSum = 0;
-    for (let k = 1; k <= 5; k++) {
-      const hitMask = s.activeSkill ? calcHitMask(skillRange, tgtNum, enemyCount, k) : 0;
-      const markPct = sumEffect('标记', i, k - 1);
-      const vulnPct = sumEffect('易伤', i, k - 1) - enemyRed;
-      const debuffMultPct = ((100 + markPct) / 100) * ((100 + vulnPct) / 100) * 100;
-      const perHitRaw = effAtk * (skillTotalRate / 100) * otherMult * (debuffMultPct / 100);
-      const perHitAfterCut =
-        perHitRaw <= 0 ? 0 : mechCut >= 100 ? 1 : (perHitRaw * (100 - mechCut)) / 100;
-      const enemyDmgRaw = perHitAfterCut * skillHits * hitMask;
-      rawSkillSum += enemyDmgRaw;
-      perEnemy.push({
-        enemy: k,
-        hitMask,
-        markPct,
-        vulnPct,
-        debuffMultPct,
-        dmgRaw: enemyDmgRaw,
-      });
-    }
-
-    const skillMin = roundUp(rawSkillSum);
-    const skillExp = mechCut >= 100 ? roundUp(rawSkillSum) : roundUp(rawSkillSum * 1.005);
-    const skillMax = mechCut >= 100 ? roundUp(rawSkillSum) : roundUp(rawSkillSum * 1.01);
+    const { skillBaseRate, skillTotalRate, skillMin, skillExp, skillMax, perEnemy } = calculateSkillByEnemy({
+      skill: s.activeSkill, skillRange, skillHits, rate, varBonus, tgtNum, enemyCount, enemyNotes,
+      effAtk, otherMult, mechCut, enemyRed, effectAt: (type, enemy) => sumEffect(type, i, enemy),
+    });
 
     // Normal attack expected damage (always single-target for auto gimmick reduction)
     let normalExp = 0;
@@ -2764,6 +2763,8 @@ export function evaluateDamage(dbIndex, state) {
       mechCutSource: mcInfo.mechCutSource,
       isRaidAdv: mcInfo.isRaidAdv,
       enemyRed,
+      enemyCount,
+      targetEnemy: tgtNum,
       perEnemy,
       skillMin,
       skillExp,
@@ -2877,11 +2878,13 @@ export function evaluateDamage(dbIndex, state) {
 
   return {
     partyMeta,
+    enemyCountGlobal,
     targetGlobalNum,
     targetClampedFrom,
-    targetNotes: dmg.targetNotes,
+    enemyNotes,
+    targetNotes,
     healDrive: {
-      active: healDriveOn,
+      active: healDriveOn || healDriveTotalLayers > 0,
       layers: healDriveTotalLayers,
       totalHeal: healDriveTotalHeal,
       atkBonus: healDriveAtk,
@@ -2983,7 +2986,8 @@ function formatConditionShortLabel(cond, effType) {
 
 function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum) {
   const team = state.teams[state.activeTeamIndex] || state.teams[0];
-  const dmg = state.damage;
+  const { enemyCountGlobal, targetGlobalNum, targetClampedFrom, enemyNotes, targetNotes } = resolveEnemyTargets(state.damage);
+  const dmg = { ...state.damage, targetNotes };
   const sp = state.skillSpecial || {};
   const steps = Array.isArray(timelineResult?.steps) ? timelineResult.steps : [];
 
@@ -3005,12 +3009,6 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
   const evalSt = steps[evalIdx];
   const evalStep = evalSt.step;
   const evalCt = evalSt.totalCt;
-
-  const enemyCountGlobal = Math.max(1, Math.min(5, Math.floor(Number(dmg.enemyCount) || 5)));
-  const targetGlobal = dmg.target || '敌3';
-  const rawTargetNum = parseEnemyNum(targetGlobal);
-  const targetClampedFrom = rawTargetNum > enemyCountGlobal ? rawTargetNum : null;
-  const targetGlobalNum = Math.min(enemyCountGlobal, Math.max(1, rawTargetNum));
 
   // Action map on the evaluated step S
   const actOnEvalBySlot = new Map();
@@ -3880,7 +3878,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
       // ラファエロ|カリスマ藝術家 EX2+: grants 弱点属性 (1CT) to enemies with 百合の花
       // (EX2+（强化） assumes 百合の花 active; base EX2+ checks live 百合 + targetNotes >= 12)
       if (slot.face === 'カリスマ藝術家' && String(a.executed || '').startsWith('EX2+')) {
-        const tNotes = parseNumericTargetNotes(dmg.targetNotes);
+        const tNotes = targetNotes;
         const lilyFlowerActive =
           a.executed === 'EX2+（强化）' ||
           ((a.enemyStatusAtCast?.百合 || 0) >= 1 && tNotes != null && tNotes >= 12);
@@ -4259,7 +4257,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
     const liveSkillRush = actObj ? actObj.rushAtSkill ?? evalSt.rushAfter ?? 0 : evalSt.rushAfter ?? 0;
     const liveNormalRush = actObj ? actObj.rushBeforeAction ?? evalSt.rushBefore ?? 0 : evalSt.rushBefore ?? 0;
 
-    let skillBaseRate = 0;
+    let rate = 0;
     let varBonus = 0;
     let skillHits = 0;
     let skillRange = '无';
@@ -4276,7 +4274,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
       const liveDelusionLv = actObj?.delusionLvAtCast ?? evalSt?.extraStates?.delusionLv ?? null;
       const liveCravingLv = actObj?.cravingLvAtCast ?? evalSt?.extraStates?.cravingLv ?? null;
       const liveBellLv = actObj?.bellLvAtCast ?? evalSt?.extraStates?.bellLv ?? null;
-      skillBaseRate = evaluateDynamicSkillRate(
+      rate = evaluateDynamicSkillRate(
         s.activeSkill,
         partyMeta,
         makeCastDmgCtx(liveSkillRush, {
@@ -4345,7 +4343,6 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
       s._extraHitsInvalid = extraHitsInvalid;
       s._unknownRange = s.activeSkill.rate > 0 && !isKnownAttackRange(skillRange);
     }
-    const skillTotalRate = skillBaseRate + varBonus;
 
     const accType = s.effectiveOverEnchant || '无';
     const accVal = Math.max(0, Number(s.effectiveOverEnchantVal) || 0);
@@ -4394,30 +4391,11 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
     const unisonMechCut = mcInfo.unisonMechCut;
     const enemyRed = Number(ds.enemyReduction) || 0;
 
-    const perEnemy = [];
-    let rawSkillSum = 0;
-    for (let k = 1; k <= 5; k++) {
-      const hitMask = s.activeSkill ? calcHitMask(skillRange, tgtNum, enemyCount, k) : 0;
-      const markPct = sumEffectAt('标记', i, skillMoment, k - 1);
-      const vulnPct = sumEffectAt('易伤', i, skillMoment, k - 1) - enemyRed;
-      const debuffMultPct = ((100 + markPct) / 100) * ((100 + vulnPct) / 100) * 100;
-      const perHitRaw = effAtk * (skillTotalRate / 100) * skM.otherMult * (debuffMultPct / 100);
-      const perHitAfterCut = perHitRaw <= 0 ? 0 : mechCut >= 100 ? 1 : (perHitRaw * (100 - mechCut)) / 100;
-      const enemyDmgRaw = perHitAfterCut * skillHits * hitMask;
-      rawSkillSum += enemyDmgRaw;
-      perEnemy.push({
-        enemy: k,
-        hitMask,
-        markPct,
-        vulnPct,
-        debuffMultPct,
-        dmgRaw: enemyDmgRaw,
-      });
-    }
-
-    const skillMin = roundUp(rawSkillSum);
-    const skillExp = mechCut >= 100 ? roundUp(rawSkillSum) : roundUp(rawSkillSum * 1.005);
-    const skillMax = mechCut >= 100 ? roundUp(rawSkillSum) : roundUp(rawSkillSum * 1.01);
+    const { skillBaseRate, skillTotalRate, skillMin, skillExp, skillMax, perEnemy } = calculateSkillByEnemy({
+      skill: s.activeSkill, skillRange, skillHits, rate, varBonus, tgtNum, enemyCount, enemyNotes,
+      effAtk, otherMult: skM.otherMult, mechCut, enemyRed,
+      effectAt: (type, enemy) => sumEffectAt(type, i, skillMoment, enemy),
+    });
 
     let normalExp = 0;
     if (s.acting && !s.isChargeAct && s.validCard && tgtNum >= 1 && tgtNum <= enemyCount) {
@@ -4466,6 +4444,8 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
       mechCutSource: mcInfo.mechCutSource,
       isRaidAdv: mcInfo.isRaidAdv,
       enemyRed,
+      enemyCount,
+      targetEnemy: tgtNum,
       perEnemy,
       skillMin,
       skillExp,
@@ -4663,8 +4643,11 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
   return {
     sourceMode: 'timeline',
     partyMeta,
+    enemyCountGlobal,
     targetGlobalNum,
     targetClampedFrom,
+    enemyNotes,
+    targetNotes,
     healDrive: {
       active: Boolean(snap.healDrive || healDriveTotalLayers > 0),
       layers: healDriveTotalLayers,

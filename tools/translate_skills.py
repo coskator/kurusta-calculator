@@ -1,22 +1,20 @@
 # -*- coding: utf-8 -*-
-"""High-precision, terminology-consistent Chinese translator for all 949 skills & 77 Sisters.
-
-Generates kurusta-web/data/skill_translations_zh.json directly from authoritative Japanese
-texts in kurusta-web/data/database.json, enforcing strict Kurusta Chinese terminology,
-natural Simplified Chinese word order, 100% numeric fidelity, and zero Japanese kana leftovers.
-"""
-import json
+"""Reproduce the Chinese translation cache from Japanese Web records and reviewed edits."""
+import argparse
 import pathlib
 import re
 import sys
 from collections import Counter
 
-sys.stdout.reconfigure(encoding="utf-8")
+if __package__:
+    from .data_io import DATA_DIR, ROOT, indexed, project_metadata, read_json, require, same_keys, write_candidate
+else:
+    from data_io import DATA_DIR, ROOT, indexed, project_metadata, read_json, require, same_keys, write_candidate
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]
-DATA_DIR = ROOT / "kurusta-web" / "data"
 DB_PATH = DATA_DIR / "database.json"
-OUT_PATH = DATA_DIR / "skill_translations_zh.json"
+TR_PATH = DATA_DIR / "skill_translations_zh.json"
+SISTER_FIELDS = {"passiveZh": "passiveText", "triggerZh": "trigger",
+                 "activeTargetZh": "activeTarget", "activeZh": "activeText"}
 
 # ---------------------------------------------------------------------------
 # 1. Authoritative Terminology & Exact Phrase Tables
@@ -1293,10 +1291,22 @@ def translate_trigger(trig: str) -> str:
     return translate_full_text(t)
 
 
-def main():
-    db = json.loads(DB_PATH.read_text(encoding="utf-8"))
-    skills = db["skills"]
-    sisters = db["sisters"]
+def generate_translations(skills, sisters, overrides):
+    """Keyed overrides are valid only while all reviewed Japanese fields still match."""
+    skill_index = indexed(skills, "key", "translation skills")
+    sister_index = indexed(sisters, "name", "translation Sisters")
+    for group, records in (("skills", skill_index), ("sisters", sister_index)):
+        unknown = set(overrides[group]) - set(records)
+        require(not unknown, f"Orphan translation overrides: {sorted(unknown)}")
+
+    def reviewed(group, key, record, generated):
+        if key not in overrides[group]:
+            return generated
+        patch = overrides[group][key]
+        fields = ("fullText",) if group == "skills" else SISTER_FIELDS.values()
+        require(patch["source"] == {field: record[field] for field in fields},
+                f"Recheck translation override after Japanese source change: {key}")
+        return patch["translation"]
 
     skill_tr = {}
     kana_leaks = []
@@ -1304,10 +1314,11 @@ def main():
     banned_hits = []
     BANNED = ["印章", "星球骑士", "神圣我方", "增加2倍", "访问", "激活", "黑暗属性", "火属性", "第1个", "及及以上", "及及以下", "中中毒", "敌方全名", "敌方单名", "我方全名", "适用及以下"]
 
-    for sk in skills:
+    for key, sk in skill_index.items():
         src = (sk.get("fullText") or "").strip()
-        zh = translate_full_text(src)
-        skill_tr[sk["key"]] = zh
+        zh = reviewed("skills", key, sk, translate_full_text(src))
+        require(src and isinstance(zh, str) and zh.strip(), f"Missing Japanese or Chinese skill text: {key}")
+        skill_tr[key] = zh
 
         if re.search(r"[ぁ-んァ-ヶー]", zh):
             kana_leaks.append((sk["key"], src, zh))
@@ -1325,20 +1336,17 @@ def main():
 
     sister_tr = {}
     sis_kana_leaks = []
-    for sis in sisters:
-        p_zh = translate_full_text(sis.get("passiveText") or "")
-        t_zh = translate_trigger(sis.get("trigger") or "")
-        tgt_zh = translate_full_text(sis.get("activeTarget") or "")
-        a_zh = translate_full_text(sis.get("activeText") or "")
-        sister_tr[sis["name"]] = {
-            "passiveZh": p_zh,
-            "triggerZh": t_zh,
-            "activeTargetZh": tgt_zh,
-            "activeZh": a_zh,
+    for key, sis in sister_index.items():
+        generated = {
+            field: (translate_trigger if field == "triggerZh" else translate_full_text)(sis[source])
+            for field, source in SISTER_FIELDS.items()
         }
-        for fld, val in sister_tr[sis["name"]].items():
+        sister_tr[key] = reviewed("sisters", key, sis, generated)
+        same_keys(SISTER_FIELDS, sister_tr[key], f"Sister translation fields: {key}")
+        for fld, val in sister_tr[key].items():
+            require(isinstance(val, str) and val.strip(), f"Missing Sister translation: {key}/{fld}")
             if re.search(r"[ぁ-んァ-ヶー]", val):
-                sis_kana_leaks.append((sis["name"], fld, val))
+                sis_kana_leaks.append((key, fld, val))
 
     print(f"Translated skills: {len(skill_tr)} / {len(skills)}")
     print(f"Translated sisters: {len(sister_tr)} / {len(sisters)}")
@@ -1371,21 +1379,40 @@ def main():
         for item in banned_hits[:10]:
             print(" ", item)
 
-    OUT_PATH.write_text(
-        json.dumps(
-            {
-                "version": "2.0",
-                "skillCount": len(skill_tr),
-                "sisterCount": len(sister_tr),
-                "skills": skill_tr,
-                "sisters": sister_tr,
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        encoding="utf-8",
-    )
+    require(not (kana_leaks or sis_kana_leaks or num_mismatches or banned_hits),
+            "Translation validation failed. Review the source or translation_overrides.json.")
+    return {"version": "2.0", "skillCount": len(skill_tr), "sisterCount": len(sister_tr),
+            "skills": skill_tr, "sisters": sister_tr}
+
+
+def check_translations(candidate, cached):
+    """Fail on missing, obsolete or silently overwritten manual entries, even at equal counts."""
+    same_keys(candidate, cached, "translation cache schema")
+    for group in ("skills", "sisters"):
+        same_keys(candidate[group], cached[group], f"translation {group}")
+        changed = [k for k, v in candidate[group].items() if v != cached[group][k]]
+        require(not changed, f"Review {len(changed)} changed {group} translations: {changed[:5]}")
+    require(candidate == cached, "Incorrect translation version or counts")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--database", type=pathlib.Path, default=DB_PATH)
+    parser.add_argument("--output", "--out", type=pathlib.Path, help="Isolated candidate. Default: verify cache only.")
+    args = parser.parse_args()
+    require(args.database.resolve() != (ROOT / "database.json").resolve(), "Historical root database is not a Web input")
+    db = read_json(args.database)
+    metadata = project_metadata()
+    require(all(db.get(k) == v for k, v in metadata.items()), "Database does not match current Web metadata")
+    result = generate_translations(db["skills"], db["sisters"], read_json(DATA_DIR / "translation_overrides.json"))
+    if args.output:
+        require(args.output.resolve() != args.database.resolve(), "Output would replace input database")
+        write_candidate(args.output, result, pretty=True)
+    else:
+        check_translations(result, read_json(TR_PATH))
+        print(f"Verified {TR_PATH}")
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
     main()

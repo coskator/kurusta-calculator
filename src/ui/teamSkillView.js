@@ -18,6 +18,7 @@ import {
   resolveMemberEquipment,
 } from '../engine/constants.js';
 import { isAbyssMember, parseSisterLoopSpec } from '../engine/exLoopEngine.js';
+import { renderSisterPickerButton } from './sisterPicker.js';
 import { renderAbyssSettings } from './gearView.js';
 
 const TEAM_ATK_TYPE_ICON = { 斬撃: '⚔️', 打撃: '🥊', 魔法: '✨' };
@@ -214,7 +215,7 @@ export function renderTeamPage(ctx) {
 
         <div class="field-row">
           <label>角色</label>
-          <select class="sel-sm slot-field-select" data-team-slot="${i}" data-field="char" title="${esc(m.char ? (dbIndex.formatCharLabel ? dbIndex.formatCharLabel(m.char) : m.char) : '选择角色')}">
+          <select class="sel-sm slot-field-select" data-search-results data-team-slot="${i}" data-field="char" title="${esc(m.char ? (dbIndex.formatCharLabel ? dbIndex.formatCharLabel(m.char) : m.char) : '选择角色')}">
             <option value="">（留空）</option>
             ${namesForSelect.map((nm) => `<option value="${esc(nm)}" ${nm === m.char ? 'selected' : ''}>${esc(dbIndex.formatCharLabelCompact ? dbIndex.formatCharLabelCompact(nm) : nm)}</option>`).join('')}
           </select>
@@ -530,8 +531,10 @@ export function renderTeamPage(ctx) {
             </select>
           </label>
           <input type="text" id="inp-team-query" placeholder="搜角色/卡面..." value="${esc(flt.query || '')}" style="width:128px" title="按角色名、中文译名或卡面名筛选下方下拉候选">
-          ${hasActiveFilter ? `<button class="btn btn-xs" id="btn-reset-team-filter" title="清空所有阵容筛选条件">重置筛选</button>` : ''}
-          <span class="badge badge-blue">符合 ${charNames.length} 角色 (${charCards.length} 卡)</span>
+          <span data-search-results style="display:contents">
+            ${hasActiveFilter ? `<button class="btn btn-xs" id="btn-reset-team-filter" title="清空所有阵容筛选条件">重置筛选</button>` : ''}
+            <span class="badge badge-blue">符合 ${charNames.length} 角色 (${charCards.length} 卡)</span>
+          </span>
           ${partyAtkSummaryHtml}
           ${filledSlotCount >= 2 ? `<button class="btn btn-xs mobile-only-inline" id="btn-mobile-team-fold-all">${mobileExpandAllTeamSlots ? '▴ 仅展当前位' : '▾ 全部展开详情'}</button>` : ''}
           <button class="btn btn-xs" id="btn-reset-all-enchants" title="清除全部自定义附魔覆盖，将所有角色恢复为五职业 GOD 默认词条（ATK眩晕/SPD克制/SUP减费/HEAL超HP/DEF克制）">↺ 全员默认附魔</button>
@@ -552,6 +555,7 @@ export function renderTeamPage(ctx) {
                 <option value="">（无）</option>
                 ${sisterNames.map((nm) => `<option value="${esc(nm)}" ${nm === team.sister1 ? 'selected' : ''}>${esc(dbIndex.formatSisterLabelCompact ? dbIndex.formatSisterLabelCompact(nm) : nm)}</option>`).join('')}
               </select>
+              ${renderSisterPickerButton('sister1')}
             </div>
             ${sis1Obj ? `<span class="ex-sis-gauge-pill">${esc(sis1Obj.attribute)} · 槽${parseSisterLoopSpec(sis1Obj)?.chargeSpeed?.maxGauge ?? '-'}</span>` : ''}
           </div>
@@ -565,6 +569,7 @@ export function renderTeamPage(ctx) {
                 <option value="">（无）</option>
                 ${sisterNames.map((nm) => `<option value="${esc(nm)}" ${nm === team.sister2 ? 'selected' : ''}>${esc(dbIndex.formatSisterLabelCompact ? dbIndex.formatSisterLabelCompact(nm) : nm)}</option>`).join('')}
               </select>
+              ${renderSisterPickerButton('sister2')}
             </div>
             ${sis2Obj ? `<span class="ex-sis-gauge-pill">${esc(sis2Obj.attribute)} · 槽${parseSisterLoopSpec(sis2Obj)?.chargeSpeed?.maxGauge ?? '-'}</span>` : ''}
           </div>

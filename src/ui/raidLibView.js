@@ -3,7 +3,9 @@ import { ACC_ATTR_COUNT_CARDS, APP_AUTHOR, APP_AUTHOR_HANDLE, APP_VERSION, ATTAC
 import { CHANGELOG_ENTRIES, CHANGELOG_KINDS } from '../changelog.js';
 import { parseSubAttrGrants, resolveSkillHealSpec } from '../engine/damageEngine.js';
 import { evaluateRaid, evaluateRaidScore, getExecutableRaidActionsForCard, getRowActingSlotIndices, isRaidSlotAdvantage, normalizeShieldLen, resolveRaidRowLeaderSlot, resolveRaidTimelinePlan } from '../engine/raidEngine.js';
-import { parseSisterLoopSpec, simulateTimeline } from '../engine/exLoopEngine.js';
+import { simulateTimeline } from '../engine/exLoopEngine.js';
+import { buildSisterCandidates, filterSisterCandidates, SISTER_EFFECT_OPTIONS, SISTER_SPEED_OPTIONS } from './sisterFilters.js';
+import { renderSisterFilterOptions } from './sisterPicker.js';
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
@@ -517,34 +519,6 @@ function matchSkillSlotFilter(sk, slotFilter) {
   return true;
 }
 
-function matchSisterSpeed(chargeSpeed, speedFilter) {
-  if (!speedFilter) return true;
-  const s = String(chargeSpeed || '');
-  if (speedFilter === 'fast6') return /^0?6\b/.test(s);
-  if (speedFilter === 'mid9') return /^0?9/.test(s);
-  if (speedFilter === 'std12') return /^12/.test(s);
-  if (speedFilter === 'slow15') return /^15/.test(s);
-  return true;
-}
-
-function matchSisterTag(sis, loopSpec, sisTag, tsSkill, actSkill) {
-  if (!sisTag) return true;
-  const allTxt = `${sis.passiveText || ''} ${sis.trigger || ''} ${sis.activeText || ''}`;
-  const tags = [...(loopSpec?.passiveTags || []), ...(loopSpec?.activeTags || [])].join(' ');
-  if (sisTag === 'notes') {
-    const hasActNotes = Array.isArray(loopSpec?.activeEffects) && loopSpec.activeEffects.some((e) => e.kind === 'notes_advance' || String(e.kind || '').startsWith('warp_'));
-    return hasActNotes || /ノーツ.*前|前方移動|ACTバーに強制移動|タイムライン上1の位置|前から2番目の味方と同じ位置/.test(allTxt);
-  }
-  if (sisTag === 'ct') return Boolean(loopSpec?.passives?.ctShortenPct || loopSpec?.activeEffects?.ctShorten?.length) || /行動CT.*短縮|CT短縮/.test(allTxt);
-  if (sisTag === 'exGain') return Boolean(loopSpec?.passives?.initEx || loopSpec?.activeEffects?.exGain || loopSpec?.passives?.exUp) || /EXゲージ.*(?:増加|回復|アップ)|EX上昇/.test(allTxt);
-  if (sisTag === 'uniEx') return Boolean(loopSpec?.passives?.unisonExPct) || /ユニゾンアタック.*(?:EX|ダメージ)/.test(allTxt) || /合击/.test(tags);
-  if (sisTag === 'atk') return /ATKを.*アップ|基礎ATK/.test(allTxt);
-  if (sisTag === 'crit') return /クリティカル.*倍率|クリティカル率/.test(allTxt);
-  if (sisTag === 'vuln') return /被ダメージを.*増加|被ダメージ.*アップ/.test(allTxt);
-  if (sisTag === 'charge') return /チャージ/.test(allTxt);
-  if (sisTag === 'cumulative') return isLibSisterCumulativeOrRush(sis, tsSkill, actSkill);
-  return true;
-}
 
 function isLibSkillCumulative(s) {
   if (!s) return false;
@@ -552,13 +526,6 @@ function isLibSkillCumulative(s) {
   return (s.effects || []).some((e) => String(e.caliber || '').includes('累加型'));
 }
 
-function isLibSisterCumulativeOrRush(sis, tsSkill, actSkill) {
-  if (!sis) return false;
-  if (sis.name === 'ルルカ【Xmas】') return true;
-  const allEffs = [...(tsSkill?.effects || []), ...(actSkill?.effects || [])];
-  if (allEffs.some((e) => /累加|RUSH/i.test(String(e.caliber || '')))) return true;
-  return /発動するたび|ラッシュ数|RUSH/i.test(`${sis.passiveText || ''} ${sis.activeText || ''}`);
-}
 
 function resolveLibSkillStarPreview(card, skill, viewTier = 'C3') {
   if (!card || !skill || skill.isSister) return null;
@@ -997,23 +964,9 @@ export function renderLibraryPage(ctx) {
       ${botPager ? botPager.html : ''}
     </div>`;
   } else if (lib.tab === 'sisters') {
-    const filtered = dbIndex.db.sisters
-      .map((s) => ({
-        s,
-        loopSpec: parseSisterLoopSpec(s),
-        tsSkill: dbIndex.skillByKey.get(`シスター|${s.name}|チームスキル`) || null,
-        actSkill: dbIndex.skillByKey.get(`シスター|${s.name}|アクティブ`) || null,
-      }))
-      .filter(({ s, loopSpec, tsSkill, actSkill }) => {
-        if (lib.attr && s.attribute !== lib.attr) return false;
-        if (lib.race && !(s.race || '').includes(lib.race)) return false;
-        if (lib.sisSpeed && !matchSisterSpeed(s.chargeSpeed, lib.sisSpeed)) return false;
-        if (lib.sisTag && !matchSisterTag(s, loopSpec, lib.sisTag, tsSkill, actSkill)) return false;
-        if (q && !`${s.name} ${s.nameZh || ''} ${s.race} ${s.passiveText} ${s.passiveZh || ''} ${s.activeText} ${s.activeZh || ''} ${s.trigger} ${s.triggerZh || ''} ${s.activeTarget || ''} ${s.activeTargetZh || ''}`.toLowerCase().includes(q)) return false;
-        return true;
-      });
+    const filtered = filterSisterCandidates(buildSisterCandidates(dbIndex), lib);
 
-    const topPager = renderLibPagination(filtered.length, lib.page, lib.pageSize, 'top', '支持按属性 / 种族 / 充能速度 / 功能标签与累加·RUSH 缩放筛选');
+    const topPager = renderLibPagination(filtered.length, lib.page, lib.pageSize, 'top', '可用空格组合多个关键词，叠加属性、种族、充能速度和效果分类');
     const botPager = filtered.length > 15 || topPager.totalPages > 1 ? renderLibPagination(filtered.length, lib.page, lib.pageSize, 'bottom') : null;
     const pageRows = filtered.slice(topPager.startIdx, topPager.endIdx);
 
@@ -1025,14 +978,14 @@ export function renderLibraryPage(ctx) {
           ${
             pageRows.length
               ? pageRows
-                  .map(({ s, loopSpec, tsSkill, actSkill }) => {
+                  .map(({ s, loopSpec, tsSkill, tags }) => {
                     const pTags = (loopSpec?.passiveTags || []).map((t) => `<span class="badge badge-gold" style="font-size:10px;padding:0 5px">${esc(t)}</span>`);
                     const tsTypes = [...new Set((tsSkill?.effects || []).map((e) => e.type).filter((t) => t && t !== '不使用'))];
                     for (const et of tsTypes) {
                       pTags.push(`<span class="badge badge-muted" style="font-size:10px;padding:0 5px">${esc(et)}</span>`);
                     }
-                    if (isLibSisterCumulativeOrRush(s, tsSkill, actSkill)) {
-                      const cumLabel = s.name === 'ルルカ【Xmas】' ? '📈累加(最多4次)' : '📈累加/RUSH缩放';
+                    if (tags.has('cumulative')) {
+                      const cumLabel = s.name === 'ルルカ【Xmas】' ? '📈累加(最多4次)' : '📈累加/RUSH 相关';
                       pTags.push(`<span class="badge badge-gold" style="font-size:10px;padding:0 5px">${cumLabel}</span>`);
                     }
                     const aTags = (loopSpec?.activeTags || []).map((t) => `<span class="badge badge-blue" style="font-size:10px;padding:0 5px">${esc(t)}</span>`);
@@ -1045,8 +998,8 @@ export function renderLibraryPage(ctx) {
                     </td>
                     <td style="white-space:nowrap"><span class="badge el-${esc(s.attribute)}">${esc(s.attribute)}</span> ${esc(s.race)}</td>
                     <td class="mono" style="white-space:nowrap">
-                      ${maxGauge ? `<div><strong>槽 ${maxGauge}</strong></div>` : ''}
-                      <div class="slot-face">${esc(s.chargeSpeed)}</div>
+                      ${maxGauge ? `<div><strong>槽 ${maxGauge}${loopSpec.chargeSpeed.estimated ? '（估）' : ''}</strong></div>` : ''}
+                      <div class="slot-face">${esc(s.chargeSpeed || '未标注')}</div>
                     </td>
                     <td style="font-size:12px">
                       ${pTags.length ? `<div style="display:flex;flex-wrap:wrap;gap:3px;margin-bottom:4px">${pTags.join('')}</div>` : ''}
@@ -1406,36 +1359,23 @@ export function renderLibraryPage(ctx) {
               ${
                 lib.tab === 'sisters'
                   ? `<select class="sel-sm" data-lib-filter="sisSpeed" title="按充能速度筛选">
-                      <option value="">全部充能速度</option>
-                      <option value="fast6" ${lib.sisSpeed === 'fast6' ? 'selected' : ''}>⚡ 极快 (6)</option>
-                      <option value="mid9" ${lib.sisSpeed === 'mid9' ? 'selected' : ''}>速 (09～10)</option>
-                      <option value="std12" ${lib.sisSpeed === 'std12' ? 'selected' : ''}>标准 (12～13)</option>
-                      <option value="slow15" ${lib.sisSpeed === 'slow15' ? 'selected' : ''}>慢 (15～16)</option>
+                      ${renderSisterFilterOptions(SISTER_SPEED_OPTIONS, lib.sisSpeed)}
                     </select>
                     <select class="sel-sm" data-lib-filter="sisTag" title="按 Sister 功能标签筛选">
-                      <option value="">全部功能标签</option>
-                      <option value="cumulative" ${lib.sisTag === 'cumulative' ? 'selected' : ''}>📈 累加 / RUSH 缩放</option>
-                      <option value="notes" ${lib.sisTag === 'notes' ? 'selected' : ''}>⚡ 拉条 / ノーツ前进</option>
-                      <option value="ct" ${lib.sisTag === 'ct' ? 'selected' : ''}>⏱ 缩CT / 行动加速</option>
-                      <option value="exGain" ${lib.sisTag === 'exGain' ? 'selected' : ''}>💧 初期EX / 回EX</option>
-                      <option value="uniEx" ${lib.sisTag === 'uniEx' ? 'selected' : ''}>🤝 合击EX / 合击增幅</option>
-                      <option value="atk" ${lib.sisTag === 'atk' ? 'selected' : ''}>⚔️ 加攻 / 基础ATK%</option>
-                      <option value="crit" ${lib.sisTag === 'crit' ? 'selected' : ''}>💥 暴伤 / 暴击</option>
-                      <option value="vuln" ${lib.sisTag === 'vuln' ? 'selected' : ''}>🎯 易伤</option>
-                      <option value="charge" ${lib.sisTag === 'charge' ? 'selected' : ''}>🔥 チャージ关联</option>
+                      ${renderSisterFilterOptions(SISTER_EFFECT_OPTIONS, lib.sisTag)}
                     </select>`
                   : ''
               }
-              ${
+              <span data-search-results style="display:contents">${
                 activeFilterCount > 0
                   ? `<button class="btn btn-xs" id="btn-lib-reset" title="清空当前全部筛选与排序条件">🔄 重置筛选 (${activeFilterCount})</button>`
                   : ''
-              }
+              }</span>
             </div>
           </div>`
         : ''
     }
 
-    <div class="card" id="lib-results-card">${contentHtml}</div>
+    <div class="card" id="lib-results-card" data-search-results>${contentHtml}</div>
   `;
 }

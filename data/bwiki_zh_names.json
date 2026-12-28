@@ -1,8 +1,8 @@
 {
   "source": "https://wiki.biligame.com/lkl/",
   "counts": {
-    "cards": 303,
-    "chars": 182,
+    "cards": 305,
+    "chars": 180,
     "sisters": 78
   },
   "chars": {
@@ -1399,6 +1399,16 @@
     "ヴィーナス|祝祭のフィクサー": {
       "nameZh": "维纳斯",
       "titleZh": "祝祭调停者"
+    },
+    "グロリア|大胆な晴れ着姿？": {
+      "nameZh": "格洛丽亚",
+      "titleZh": "大胆的晴着装扮？",
+      "titleSource": "Web v3.3.1"
+    },
+    "シノ|楚々として艶やか": {
+      "nameZh": "希诺",
+      "titleZh": "楚楚动人",
+      "titleSource": "Web v3.3.1"
     }
   },
   "sisters": {

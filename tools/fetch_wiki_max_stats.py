@@ -26,8 +26,7 @@ from datetime import date
 
 sys.stdout.reconfigure(encoding="utf-8")
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]
-DATA_DIR = ROOT / "kurusta-web" / "data"
+DATA_DIR = pathlib.Path(__file__).resolve().parents[1] / "data"
 RAW_ALL_HTML = DATA_DIR / "wiki_char_stats_raw.html"
 OUT_MAX_JSON = DATA_DIR / "wiki_char_max_stats.json"
 
@@ -330,7 +329,7 @@ def main():
     cached = {}
     if OUT_MAX_JSON.exists() and not force:
         old = json.loads(OUT_MAX_JSON.read_text(encoding="utf-8"))
-        # Support migrating previous byNo cache into byKey without re-fetching 301 pages
+        # A legacy byNo cache may miss cards that share a Wiki number.
         if "byKey" in old:
             cached = old.get("byKey", {})
         elif "byNo" in old:

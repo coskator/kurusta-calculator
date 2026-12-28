@@ -1,0 +1,715 @@
+{
+  "source": {
+    "fetched": "2026-12-28",
+    "characters": "https://las-ely.net/klestar/search.py?attribute=1&attribute=2&attribute=3&attribute=4&attribute=5",
+    "notice": "https://prod-dmmpcr.twinkle-star-knights.com/proxy/bottom/info/detail?game_token=&info_id=26122903",
+    "description": "las-ely 技能原文将 noacce、acce 标为 [通]、[EX]。官方公告核对基础值和满级专饰加成，新增及调整的专饰效果仅记录满级值。"
+  },
+  "accessories": {
+    "サーシャ|夏のお姉ちゃん♪": {
+      "name": "サーシャの角飾り",
+      "before": "EX1：ダメージ9.4%(47%)アップEX2：ダメージ20%(100%)アップ(ノーツが10以下の相手の場合のダメージ30.2%(151%)アップ)",
+      "after": "EX1：ダメージ9.4%(47%)アップ ／ EX2：ダメージ150%アップ（ノーツが10以下の相手の場合は225%アップ）（最大強化時）"
+    },
+    "アナ|狙い撃ちサマー": {
+      "name": "アナの花飾り",
+      "before": "EX1：重さアップの効果時間が4CT(20CT)増加EX2：ATKがさらに21.8%(109%)アップ",
+      "after": "EX1：重さアップの効果時間が4CT(20CT)増加 ／ EX2：ATKがさらに21.8%(109%)アップ/闇属性の味方のATKの上昇値が闇属性の味方の数×15%アップ（最大強化時）"
+    },
+    "キリカ|マスターメイド": {
+      "name": "キリカのヘッドドレス",
+      "before": "EX1：ATKがさらに6.8%(34%)アップEX2：ダメージ27.6%(138%)アップ/スタンゲージがさらに1減少",
+      "after": "EX1：ATKがさらに75%アップ（最大強化時） ／ EX2：ダメージ27.6%(138%)アップ/スタンゲージがさらに1減少"
+    },
+    "サチ《運命》|最幸の真魔法少女": {
+      "name": "サチのティアラ",
+      "before": "EX1：ダメージ5%(25%)アップ/攻撃回数1回増加EX2：ダメージ3%(15%)アップEX2+：ダメージ3%(15%)アップ/攻撃タイプ魔法の味方のATKの上昇値が20%(100%)アップ",
+      "after": "EX1：ダメージ5%(25%)アップ/攻撃回数1回増加 ／ EX2：ダメージ3%(15%)アップ/攻撃タイプ魔法の味方のATKの上昇値が100%アップ（最大強化時） ／ EX2+：ダメージ3%(15%)アップ/攻撃タイプ魔法の味方のATKの上昇値が150%アップ（最大強化時）"
+    },
+    "ユーリス|魔を断つ聖剣": {
+      "name": "ユーリスの勲章",
+      "before": "EX1：ダメージ28.8%(144%)アップEX2：ダメージ33.2%(166%)アップ/攻撃回数1回増加",
+      "after": "EX1：ダメージ28.8%(144%)アップ ／ EX2：ダメージ33.2%(166%)アップ/攻撃回数1回増加/攻撃タイプ斬撃の味方のATKの上昇値が150%アップ（最大強化時）"
+    },
+    "レミカ|電撃熱唱の歌姫": {
+      "name": "レミカのドクロ飾り",
+      "before": "EX1：HP回復を雷属性の味方の数×1.34%(6.7%)増加/行動CT短縮をさらに5%(25%)短縮EX2：ATKの上昇値がさらに雷属性×4%(20%)アップ",
+      "after": "EX1：HP回復を雷属性の味方の数×8%増加（最大強化時）/行動CT短縮をさらに5%(25%)短縮 ／ EX2：ATKの上昇値がさらに雷属性×4%(20%)アップ"
+    }
+  },
+  "skills": {
+    "サーシャ|夏のお姉ちゃん♪|EX1": {
+      "before": {
+        "fullText": "敵単体に[通]94％[EX]141％×6回のダメージ/自身のATK124％アップ（40CT）/味方全体のノーツを3前方に移動",
+        "skillCategory": "ラッシュ"
+      },
+      "after": {
+        "fullText": "敵単体に[通]94％[EX]141％×6回のダメージ/自身のATK124％アップ（40CT）/行動CT10％短縮（10CT）/味方全体のノーツを3前方に移動",
+        "skillCategory": "アタッカー(全体) / ラッシュ"
+      }
+    },
+    "サーシャ|夏のお姉ちゃん♪|EX2": {
+      "before": {
+        "fullText": "対象とその左右2レーンにいる敵すべてに[通]200％[EX]300％のダメージ（ノーツが10以下の相手の場合、[通]302％[EX]452％のダメージ/10～10ノックバック（レーン隣接している敵は対象レーンから離れるほどノックバック量は-1ずつ減少））/闇属性の味方のノーツを8～8前方に移動",
+        "skillCategory": "ラッシュ",
+        "rate": 300,
+        "notesRate": null
+      },
+      "after": {
+        "fullText": "対象とその左右2レーンにいる敵すべてに[通]300％[EX]450％のダメージ（ノーツが10以下の相手の場合、[通]450％[EX]675％のダメージ/10～10ノックバック（レーン隣接している敵は対象レーンから離れるほどノックバック量は-1ずつ減少））/闇属性の味方のノーツを8～8前方に移動",
+        "skillCategory": "アタッカー(全体) / ラッシュ",
+        "rate": 450,
+        "notesRate": {
+          "maxNotes": 10,
+          "rate": 675
+        }
+      }
+    },
+    "アナ|狙い撃ちサマー|EX1": {
+      "before": {
+        "fullText": "行動CTが一番遅い味方のノーツを前から2番目の味方と同じ位置に移動/重さ56％アップ（[通]40[EX]60CT）/被ダメージ13.2％軽減（40CT）",
+        "skillCategory": "ATKアップ"
+      },
+      "after": {
+        "fullText": "行動CTが一番遅い味方のノーツを前から2番目の味方と同じ位置に移動/行動CTが一番遅い味方の行動CT10％短縮（30CT）/重さ56％アップ（[通]40[EX]60CT）/被ダメージ13.2％軽減（40CT）",
+        "skillCategory": "ATKアップ / CT短縮"
+      }
+    },
+    "アナ|狙い撃ちサマー|EX2": {
+      "before": {
+        "fullText": "闇属性の味方のATK[通]218％[EX]327％アップ（40CT）/ノーツを前方に10～10移動",
+        "skillCategory": "ATKアップ",
+        "effects": [
+          {
+            "slot": 1,
+            "type": "加攻",
+            "value": 327,
+            "caliber": "单个",
+            "refDefault": 1,
+            "cap": 0,
+            "condition": "闇",
+            "durationCt": 40,
+            "refKind": "single",
+            "refTags": [],
+            "dynamicFormula": null
+          }
+        ]
+      },
+      "after": {
+        "fullText": "闇属性の味方のATK[通]218％[EX]327％アップ（40CT）/さらに闇属性の味方のATKを闇属性の味方の数×[通]30％[EX]45％アップ（40CT）/ノーツを前方に10～10移動",
+        "skillCategory": "ATKアップ / CT短縮",
+        "effects": [
+          {
+            "slot": 1,
+            "type": "加攻",
+            "value": 327,
+            "caliber": "单个",
+            "refDefault": 1,
+            "cap": 0,
+            "condition": "闇",
+            "durationCt": 40,
+            "refKind": "single",
+            "refTags": [],
+            "dynamicFormula": null
+          },
+          {
+            "slot": 2,
+            "type": "加攻",
+            "value": 45,
+            "caliber": "每数·人数:闇",
+            "refDefault": 1,
+            "cap": 0,
+            "condition": "闇",
+            "durationCt": 40,
+            "refKind": "team_count",
+            "refTags": [
+              "闇"
+            ],
+            "dynamicFormula": null
+          }
+        ]
+      }
+    },
+    "キリカ|マスターメイド|EX1": {
+      "before": {
+        "fullText": "敵単体に336％のダメージ/100％の確率で強制スタン（5CT）/人間の味方のATK[通]68％[EX]102％アップ（40CT）",
+        "skillCategory": "",
+        "effects": [
+          {
+            "slot": 1,
+            "type": "加攻",
+            "value": 102,
+            "caliber": "单个",
+            "refDefault": 1,
+            "cap": 0,
+            "condition": "人間",
+            "durationCt": 40,
+            "refKind": "single",
+            "refTags": [],
+            "dynamicFormula": null
+          }
+        ]
+      },
+      "after": {
+        "fullText": "敵単体に336％のダメージ/100％の確率で強制スタン（5CT）/自身のEX上昇を人間の味方の数×12アップ（25CT）/人間の味方のATK[通]150％[EX]225％アップ（40CT）",
+        "skillCategory": "CT短縮",
+        "effects": [
+          {
+            "slot": 1,
+            "type": "加攻",
+            "value": 225,
+            "caliber": "单个",
+            "refDefault": 1,
+            "cap": 0,
+            "condition": "人間",
+            "durationCt": 40,
+            "refKind": "single",
+            "refTags": [],
+            "dynamicFormula": null
+          }
+        ]
+      }
+    },
+    "キリカ|マスターメイド|EX2": {
+      "before": {
+        "fullText": "対象とその左右3レーンにいる敵すべてに[通]276％[EX]414％のダメージ/スタンゲージ[通]6[EX]7減少/味方のノーツを前方に4～4（人間の場合、7～7）移動",
+        "skillCategory": ""
+      },
+      "after": {
+        "fullText": "対象とその左右3レーンにいる敵すべてに[通]276％[EX]414％のダメージ/スタンゲージ[通]6[EX]7減少/味方のノーツを前方に4～4（人間の場合、7～7）移動/人間の味方を3体以上編成している時、人間の味方の行動CT10％短縮（15CT）",
+        "skillCategory": "CT短縮"
+      }
+    },
+    "サチ《運命》|最幸の真魔法少女|EX2": {
+      "before": {
+        "fullText": "敵全体に[通]30％[EX]45％×8回のダメージ/対象とその左右1レーンにいる敵すべてに聖痕を付与（20CT）（優先発動）/魔族または光属性の味方のノーツを7～7前方に移動\n※聖痕：光属性からの被ダメージが20％増加",
+        "effects": [
+          {
+            "slot": 1,
+            "type": "标记",
+            "value": 20,
+            "caliber": "单个·限光属性攻击",
+            "refDefault": 1,
+            "cap": 0,
+            "condition": "光/@MK_聖痕",
+            "durationCt": 20,
+            "refKind": "single",
+            "refTags": [],
+            "dynamicFormula": null
+          }
+        ]
+      },
+      "after": {
+        "fullText": "敵全体に[通]30％[EX]45％×8回のダメージ/対象とその左右1レーンにいる敵すべてに聖痕を付与（20CT）（優先発動）/攻撃タイプ魔法の味方のATKを[通]200％[EX]300％アップ（30CT）/魔族または光属性の味方のノーツを7～7前方に移動\n※聖痕：光属性からの被ダメージが20％増加",
+        "effects": [
+          {
+            "slot": 1,
+            "type": "标记",
+            "value": 20,
+            "caliber": "单个·限光属性攻击",
+            "refDefault": 1,
+            "cap": 0,
+            "condition": "光/@MK_聖痕",
+            "durationCt": 20,
+            "refKind": "single",
+            "refTags": [],
+            "dynamicFormula": null
+          },
+          {
+            "slot": 2,
+            "type": "加攻",
+            "value": 300,
+            "caliber": "单个",
+            "refDefault": 1,
+            "cap": 0,
+            "condition": "魔法",
+            "durationCt": 30,
+            "refKind": "single",
+            "refTags": [],
+            "dynamicFormula": null
+          }
+        ]
+      }
+    },
+    "サチ《運命》|最幸の真魔法少女|EX2+": {
+      "before": {
+        "fullText": "敵全体に[通]30％[EX]45％×12回のダメージ/対象とその左右1レーンにいる敵すべてに聖痕を付与（20CT）（優先発動）/攻撃タイプ魔法の味方のATKを[通]200％[EX]300％アップ（30CT）/魔族または光属性の味方のノーツを7～7前方に移動\n※聖痕：光属性からの被ダメージが20％増加",
+        "effects": [
+          {
+            "slot": 1,
+            "type": "标记",
+            "value": 20,
+            "caliber": "单个·限光属性攻击",
+            "refDefault": 1,
+            "cap": 0,
+            "condition": "光/@MK_聖痕",
+            "durationCt": 20,
+            "refKind": "single",
+            "refTags": [],
+            "dynamicFormula": null
+          },
+          {
+            "slot": 2,
+            "type": "加攻",
+            "value": 300,
+            "caliber": "单个",
+            "refDefault": 1,
+            "cap": 0,
+            "condition": "魔法",
+            "durationCt": 30,
+            "refKind": "single",
+            "refTags": [],
+            "dynamicFormula": null
+          }
+        ]
+      },
+      "after": {
+        "fullText": "敵全体に[通]30％[EX]45％×12回のダメージ/対象とその左右1レーンにいる敵すべてに聖痕を付与（20CT）（優先発動）/攻撃タイプ魔法の味方のATKを[通]300％[EX]450％アップ（30CT）/魔族または光属性の味方のノーツを7～7前方に移動\n※聖痕：光属性からの被ダメージが20％増加",
+        "effects": [
+          {
+            "slot": 1,
+            "type": "标记",
+            "value": 20,
+            "caliber": "单个·限光属性攻击",
+            "refDefault": 1,
+            "cap": 0,
+            "condition": "光/@MK_聖痕",
+            "durationCt": 20,
+            "refKind": "single",
+            "refTags": [],
+            "dynamicFormula": null
+          },
+          {
+            "slot": 2,
+            "type": "加攻",
+            "value": 450,
+            "caliber": "单个",
+            "refDefault": 1,
+            "cap": 0,
+            "condition": "魔法",
+            "durationCt": 30,
+            "refKind": "single",
+            "refTags": [],
+            "dynamicFormula": null
+          }
+        ]
+      }
+    },
+    "閃|氷剣藤花|EX1": {
+      "before": {
+        "fullText": "敵単体に[通]400％[EX]600％のダメージ/100％の確率で毒を付与（40CT）/自身の左1レーンにいる味方のノーツを3前方に移動/雷属性の味方を1体以上編成している時、一番後方の味方のノーツを10前方に移動"
+      },
+      "after": {
+        "fullText": "敵単体に[通]400％[EX]600％のダメージ/100％の確率で毒を付与（40CT）/自身の左右1レーンにいる味方のノーツを3～3前方に移動/雷属性の味方を1体以上編成している時、一番後方の味方のノーツを10前方に移動"
+      }
+    },
+    "閃|氷剣藤花|EX2": {
+      "before": {
+        "fullText": "敵単体に[通]1340％[EX]2010％のダメージ/自身のEX上昇を100アップ（25CT）/チャージ状態の時、自身の左右1レーンにいる味方にチャージ状態を付与"
+      },
+      "after": {
+        "fullText": "敵単体に[通]1340％[EX]2010％のダメージ/自身のEX上昇を100アップ（25CT）/水属性または雷属性の味方のノーツを5～5前方に移動 ※2つの条件を満たした場合でもノーツ移動効果は重複しない/自身の左右1レーンにいる味方にチャージ状態を付与"
+      }
+    },
+    "セドナ|冷徹なる司令官|EX1": {
+      "before": {
+        "fullText": "敵単体に[通]336％[EX]504％のダメージ/自身のクリティカル20％加算（40CT）/魔族の味方のATK62％アップ（40CT）/前から2番目にいる味方のノーツを3前方に移動",
+        "skillCategory": "",
+        "effects": [
+          {
+            "slot": 1,
+            "type": "加攻",
+            "value": 62,
+            "caliber": "单个",
+            "refDefault": 1,
+            "cap": 0,
+            "condition": "魔族",
+            "durationCt": 40,
+            "refKind": "single",
+            "refTags": [],
+            "dynamicFormula": null
+          }
+        ]
+      },
+      "after": {
+        "fullText": "敵単体に[通]336％[EX]504％のダメージ/自身のクリティカル20％加算（40CT）/魔族の味方のATK150％アップ（40CT）/前から2番目にいる味方のノーツを3前方に移動",
+        "skillCategory": "ATKアップ",
+        "effects": [
+          {
+            "slot": 1,
+            "type": "加攻",
+            "value": 150,
+            "caliber": "单个",
+            "refDefault": 1,
+            "cap": 0,
+            "condition": "魔族",
+            "durationCt": 40,
+            "refKind": "single",
+            "refTags": [],
+            "dynamicFormula": null
+          }
+        ]
+      }
+    },
+    "セドナ|冷徹なる司令官|EX2": {
+      "before": {
+        "fullText": "対象とその左右3レーンにいる敵すべてに[通]276％[EX]414％のダメージ/スタンゲージ[通]6[EX]7減少/味方全体のノーツを前方に2～6（魔族の場合、4～8）移動",
+        "skillCategory": "",
+        "effects": []
+      },
+      "after": {
+        "fullText": "対象とその左右3レーンにいる敵すべてに[通]276％[EX]414％のダメージ/スタンゲージ[通]6[EX]7減少/ネビュラの味方のATKをネビュラの味方の数×120％アップ（30CT）/味方全体のノーツを前方に4～6（魔族の場合、8～8）移動",
+        "skillCategory": "ATKアップ",
+        "effects": [
+          {
+            "slot": 1,
+            "type": "加攻",
+            "value": 120,
+            "caliber": "每数·人数:ネビュラ",
+            "refDefault": 1,
+            "cap": 0,
+            "condition": "ネビュラ",
+            "durationCt": 30,
+            "refKind": "team_count",
+            "refTags": [
+              "ネビュラ"
+            ],
+            "dynamicFormula": null
+          }
+        ]
+      }
+    },
+    "ユーリス|魔を断つ聖剣|EX1": {
+      "before": {
+        "fullText": "敵単体に[通]288％[EX]432％のダメージ/自身のクリティカル19.8％加算（40CT）",
+        "skillCategory": "アタッカー(単体) / ラッシュ"
+      },
+      "after": {
+        "fullText": "敵単体に[通]288％[EX]432％のダメージ/自身のクリティカル19.8％加算（40CT）/EX上昇を40アップ（25CT）",
+        "skillCategory": "アタッカー(単体) / ATKアップ / ラッシュ"
+      }
+    },
+    "ユーリス|魔を断つ聖剣|EX2": {
+      "before": {
+        "fullText": "敵単体に[通]332％[EX]498％×[通]6[EX]7回のダメージ/一番後方の味方のノーツを3前方に移動",
+        "skillCategory": "アタッカー(単体) / ラッシュ",
+        "effects": []
+      },
+      "after": {
+        "fullText": "敵単体に[通]332％[EX]498％×[通]6[EX]7回のダメージ/攻撃タイプ斬撃の味方のATK[通]300％[EX]450％アップ（30CT）/一番後方の味方のノーツを7前方に移動",
+        "skillCategory": "アタッカー(単体) / ATKアップ / ラッシュ",
+        "effects": [
+          {
+            "slot": 1,
+            "type": "加攻",
+            "value": 450,
+            "caliber": "单个",
+            "refDefault": 1,
+            "cap": 0,
+            "condition": "斬撃",
+            "durationCt": 30,
+            "refKind": "single",
+            "refTags": [],
+            "dynamicFormula": null
+          }
+        ]
+      }
+    },
+    "レミカ|電撃熱唱の歌姫|EX1": {
+      "before": {
+        "fullText": "味方のHPを雷属性の味方の数×[通]13.4％[EX]20.1％回復/自身の行動CT[通]50％[EX]75％短縮（1CT）",
+        "heal": null
+      },
+      "after": {
+        "fullText": "味方のHPを雷属性の味方の数×[通]16％[EX]24％回復/自身の行動CT[通]50％[EX]75％短縮（1CT）/雷属性の味方のノーツを4～4前方に移動",
+        "heal": {
+          "base": 0,
+          "coef": 24,
+          "tag1": "雷",
+          "tag2": ""
+        }
+      }
+    },
+    "レミカ|電撃熱唱の歌姫|EX2": {
+      "before": {
+        "fullText": "味方のHPを50％＋雷属性の味方の数×10％回復/雷属性の味方のATKを雷属性の味方の数×[通]40％[EX]60％アップ（30CT）/味方のHPがオーバーヒール状態（100％超）の時、味方全体のクリティカルを雷属性の味方の数×10％加算（30CT）/味方のHPがフルオーバーヒール状態（300％）の時、敵単体のEXゲージを雷属性の味方の数×40吸収し、その内の50％味方のEXゲージを回復"
+      },
+      "after": {
+        "fullText": "味方のHPを50％＋雷属性の味方の数×10％回復/雷属性の味方のATKを雷属性の味方の数×[通]40％[EX]60％アップ（30CT）/自身の右2レーンの味方のノーツを6～6前方に移動/味方のHPがオーバーヒール状態（100％超）の時、味方全体のクリティカルを雷属性の味方の数×10％加算（30CT）/味方のHPがフルオーバーヒール状態（300％）の時、敵単体のEXゲージを雷属性の味方の数×40吸収し、その内の50％味方のEXゲージを回復"
+      }
+    },
+    "マリオン|ドールズマスター|EX1": {
+      "before": {
+        "fullText": "敵単体の重さ20％ダウン（[通]20[EX]30CT）/200％のダメージ/前から2番目にいる味方のノーツを8前方に移動"
+      },
+      "after": {
+        "fullText": "敵単体の重さ20％ダウン（[通]20[EX]30CT）/200％のダメージ/前から2番目にいる味方のノーツを8前方に移動/自身のEX消費量20減少（次ターン以降EXスキル1回発動まで）"
+      }
+    },
+    "シルヴィ|戦嵐の轟天使|EX1": {
+      "before": {
+        "fullText": "敵単体に[通]94％[EX]141％×[通]6[EX]7回のダメージ/被ダメージを雷属性の味方の数×8％増加（20CT）/アタックタイプの味方のノーツを4前方に移動",
+        "skillCategory": "被ダメ増加(単体) / ラッシュ",
+        "effects": [
+          {
+            "slot": 1,
+            "type": "易伤",
+            "value": 8,
+            "caliber": "每数·人数:雷",
+            "refDefault": 1,
+            "cap": 0,
+            "condition": "",
+            "durationCt": 20,
+            "refKind": "team_count",
+            "refTags": [
+              "雷"
+            ],
+            "dynamicFormula": {
+              "value": null,
+              "ref": "=_cache!$G$56",
+              "cond": null
+            }
+          }
+        ]
+      },
+      "after": {
+        "fullText": "敵単体に[通]94％[EX]141％×[通]6[EX]7回のダメージ/被ダメージを神族または雷属性の味方の数×8％増加（20CT）※2つの条件を満たした場合でも効果は重複しない/アタックタイプの味方のノーツを4前方に移動",
+        "skillCategory": "ATKアップ / 被ダメ増加(単体) / ラッシュ",
+        "effects": [
+          {
+            "slot": 1,
+            "type": "易伤",
+            "value": 8,
+            "caliber": "每数·人数:神族/雷",
+            "refDefault": 1,
+            "cap": 0,
+            "condition": "",
+            "durationCt": 20,
+            "refKind": "team_count",
+            "refTags": [
+              "神族",
+              "雷"
+            ],
+            "dynamicFormula": null
+          }
+        ]
+      }
+    },
+    "シルヴィ|戦嵐の轟天使|EX2": {
+      "before": {
+        "fullText": "対象とその左右1レーンにいる敵すべてに[通]50％[EX]75％のダメージ/ノーツをタイムライン上15の位置にワープさせる【強制移動無効対象外】　※指定の位置より後方の敵も15の位置にワープさせる/神族または雷属性の味方のATKを100％アップ（40CT）/クリティカルを神族または雷属性の味方の数×[通]8.2％[EX]12.3％加算（40CT） ※2つの条件を満たした場合でも効果は重複しない/雷属性の味方を3体以上編成している時、味方に4回の攻撃を無効化するバリアを張る（40CT）【バフ解除無効】",
+        "skillCategory": "被ダメ増加(単体) / ラッシュ",
+        "effects": [
+          {
+            "slot": 1,
+            "type": "加攻",
+            "value": 100,
+            "caliber": "单个",
+            "refDefault": 1,
+            "cap": 0,
+            "condition": "雷/神族",
+            "durationCt": 40,
+            "refKind": "single",
+            "refTags": [],
+            "dynamicFormula": null
+          }
+        ]
+      },
+      "after": {
+        "fullText": "対象とその左右1レーンにいる敵すべてに[通]50％[EX]75％のダメージ/ノーツをタイムライン上15の位置にワープさせる【強制移動無効対象外】　※指定の位置より後方の敵も15の位置にワープさせる/神族または雷属性の味方のATKを200％アップ（40CT）/クリティカルを神族または雷属性の味方の数×[通]8.2％[EX]12.3％加算（40CT） ※2つの条件を満たした場合でも効果は重複しない/雷属性の味方を3体以上編成している時、味方に4回の攻撃を無効化するバリアを張る（40CT）【バフ解除無効】",
+        "skillCategory": "ATKアップ / 被ダメ増加(単体) / ラッシュ",
+        "effects": [
+          {
+            "slot": 1,
+            "type": "加攻",
+            "value": 200,
+            "caliber": "单个",
+            "refDefault": 1,
+            "cap": 0,
+            "condition": "雷/神族",
+            "durationCt": 40,
+            "refKind": "single",
+            "refTags": [],
+            "dynamicFormula": null
+          }
+        ]
+      }
+    },
+    "ミネコ|星選の大怪盗|EX2": {
+      "before": {
+        "fullText": "敵単体に[通]250％[EX]375％×10回のダメージ/自身を含む2体以上ユニゾン時、敵単体にユニゾン中の味方の数×10％被ダメージ増加（1CT）/自身の行動CT20％遅延（20CT）",
+        "effects": [
+          {
+            "slot": 1,
+            "type": "易伤",
+            "value": 10,
+            "caliber": "每数·前提:自身を含む2体以上ユニゾン時",
+            "refDefault": 0,
+            "cap": 0,
+            "condition": "",
+            "durationCt": 1,
+            "refKind": "variable",
+            "refTags": [],
+            "dynamicFormula": {
+              "value": null,
+              "ref": "=IF(AND(COUNTIF(_skill!$C$221:$G$221,A640&\"|\"&B640)>0,Uni_Count>=2),Uni_Count,0)",
+              "cond": null
+            }
+          }
+        ]
+      },
+      "after": {
+        "fullText": "敵単体に[通]250％[EX]375％×10回のダメージ/自身を含む2体以上ユニゾン時、敵単体にユニゾン中の味方の数×20％被ダメージ増加（1CT）/自身の行動CT20％遅延（20CT）",
+        "effects": [
+          {
+            "slot": 1,
+            "type": "易伤",
+            "value": 20,
+            "caliber": "每数·前提:自身を含む2体以上ユニゾン時",
+            "refDefault": 0,
+            "cap": 0,
+            "condition": "",
+            "durationCt": 1,
+            "refKind": "variable",
+            "refTags": [],
+            "dynamicFormula": {
+              "value": null,
+              "ref": "=IF(AND(COUNTIF(_skill!$C$221:$G$221,A640&\"|\"&B640)>0,Uni_Count>=2),Uni_Count,0)",
+              "cond": null
+            }
+          }
+        ]
+      }
+    },
+    "ジグ|竜焔の魔剣騎士|EX2": {
+      "before": {
+        "fullText": "対象の敵とノーツが前後6以内にいる敵すべてに[通]400％[EX]600％のダメージ/自身のクリティカル時のダメージ倍率を人間または炎属性の味方の数×4％加算（10CT） ※2つの条件を満たした場合でも効果は重複しない/自身の行動CT20％（このスキルで攻撃がヒットした敵の数×4％減少）遅延（20CT）",
+        "effects": [
+          {
+            "slot": 1,
+            "type": "暴伤",
+            "value": 4,
+            "caliber": "每数·人数:人間/炎",
+            "refDefault": 3,
+            "cap": 0,
+            "condition": "自己",
+            "durationCt": 10,
+            "refKind": "team_count",
+            "refTags": [
+              "人間",
+              "炎"
+            ],
+            "dynamicFormula": {
+              "value": null,
+              "ref": "=_cache!$G$37",
+              "cond": null
+            }
+          }
+        ]
+      },
+      "after": {
+        "fullText": "対象の敵とノーツが前後6以内にいる敵すべてに[通]400％[EX]600％のダメージ/自身のクリティカル時のダメージ倍率を人間または炎属性の味方の数×8％加算（20CT） ※2つの条件を満たした場合でも効果は重複しない/自身の行動CT20％（このスキルで攻撃がヒットした敵の数×4％減少）遅延（20CT）",
+        "effects": [
+          {
+            "slot": 1,
+            "type": "暴伤",
+            "value": 8,
+            "caliber": "每数·人数:人間/炎",
+            "refDefault": 3,
+            "cap": 0,
+            "condition": "自己",
+            "durationCt": 20,
+            "refKind": "team_count",
+            "refTags": [
+              "人間",
+              "炎"
+            ],
+            "dynamicFormula": {
+              "value": null,
+              "ref": "=_cache!$G$37",
+              "cond": null
+            }
+          }
+        ]
+      }
+    },
+    "ジグ|竜焔の魔剣騎士|EX2+": {
+      "before": {
+        "fullText": "敵全体に[通]540％[EX]810％のダメージ/自身のクリティカル時のダメージ倍率を人間または炎属性の味方の数×4％加算（10CT） ※2つの条件を満たした場合でも効果は重複しない/さらに1バトル中、竜焔状態に移行する度にクリティカル時のダメージ倍率を20％ずつ増加する（1CT）（最大60％）/人間または炎属性の味方のノーツ6～6前方に移動/自身の行動CT20％（このスキルで攻撃がヒットした敵の数×4％減少）遅延（20CT）",
+        "effects": [
+          {
+            "slot": 1,
+            "type": "暴伤",
+            "value": 4,
+            "caliber": "每数·人数:人間/炎",
+            "refDefault": 3,
+            "cap": 0,
+            "condition": "自己",
+            "durationCt": 10,
+            "refKind": "team_count",
+            "refTags": [
+              "人間",
+              "炎"
+            ],
+            "dynamicFormula": {
+              "value": null,
+              "ref": "=_cache!$G$37",
+              "cond": null
+            }
+          },
+          {
+            "slot": 2,
+            "type": "暴伤",
+            "value": 20,
+            "caliber": "单个",
+            "refDefault": 1,
+            "cap": 0,
+            "condition": "自己",
+            "durationCt": 1,
+            "refKind": "single",
+            "refTags": [],
+            "dynamicFormula": null
+          }
+        ]
+      },
+      "after": {
+        "fullText": "敵全体に[通]540％[EX]810％のダメージ/自身のクリティカル時のダメージ倍率を人間または炎属性の味方の数×10％加算（20CT） ※2つの条件を満たした場合でも効果は重複しない/さらに1バトル中、竜焔状態に移行する度にクリティカル時のダメージ倍率を20％ずつ増加する（1CT）（最大60％）/人間または炎属性の味方のノーツ6～6前方に移動/自身の行動CT20％（このスキルで攻撃がヒットした敵の数×4％減少）遅延（20CT）",
+        "effects": [
+          {
+            "slot": 1,
+            "type": "暴伤",
+            "value": 10,
+            "caliber": "每数·人数:人間/炎",
+            "refDefault": 3,
+            "cap": 0,
+            "condition": "自己",
+            "durationCt": 20,
+            "refKind": "team_count",
+            "refTags": [
+              "人間",
+              "炎"
+            ],
+            "dynamicFormula": {
+              "value": null,
+              "ref": "=_cache!$G$37",
+              "cond": null
+            }
+          },
+          {
+            "slot": 2,
+            "type": "暴伤",
+            "value": 20,
+            "caliber": "单个",
+            "refDefault": 1,
+            "cap": 0,
+            "condition": "自己",
+            "durationCt": 1,
+            "refKind": "single",
+            "refTags": [],
+            "dynamicFormula": null
+          }
+        ]
+      }
+    }
+  }
+}

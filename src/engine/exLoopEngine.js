@@ -29,6 +29,7 @@ import {
   resolveSubAttrGrantTargets,
   skillHasExplicitSubAttrGrant,
 } from './damageEngine.js';
+import { resolveEnemyTargets } from './enemyNotes.js';
 
 // ============================================================
 // 1. Core Formula Primitives (Wiki-verified)
@@ -285,6 +286,11 @@ export function memberMatchesFilter(member, filterTags) {
   return filterTags.some((tag) => memberMatchesSingleTag(member, tag));
 }
 
+function getExUpValue(effect, members) {
+  if (!effect.perAlly) return effect.value;
+  return effect.value * members.filter((m) => m?.valid && memberMatchesFilter(m, effect.perAlly)).length;
+}
+
 // Check if member satisfies structured condition { allOf?: string[], anyOf?: string[] } (supports AND "かつ" and OR "または")
 export function memberMatchesCondition(member, cond) {
   if (!member || !member.valid) return false;
@@ -405,6 +411,13 @@ export function resolveLoopTargets(targetSpec, casterIdx, members, positions, ac
     }
     case 'has_unique_gauge': {
       return byFilter(validIndices.filter((i) => Boolean(members[i]?.uniqueState)));
+    }
+    case 'slowest_ct': {
+      // アナ EX1 targets one off-bar ally. Keep that same ally after the warp changes the CT tiebreaker.
+      if (extraCtx?.preWarpSlowest != null) return byFilter(extraCtx.preWarpSlowest);
+      const pool = validIndices.filter((i) => !activeIndices.includes(i) && positions[i] > 0);
+      pool.sort((a, b) => members[b].ctMax - members[a].ctMax || positions[b] - positions[a]);
+      return byFilter(pool.slice(0, 1));
     }
     case 'backmost': {
       // If a backmost warp already ran in this skill, inherited backmost buffs target the exact pre-warp backmost group!
@@ -3767,10 +3780,11 @@ export function analyzeSteadyLoop(dbIndex, team, loopConfig, damageEval = null, 
       }
       for (const eu of sk.loop.exUp) {
         if (eu.gate && !evalLoopClauseGate(eu.gate, steadyGateCtx)) continue;
+        const value = getExUpValue(eu, members);
         const tgts = resolveLoopTargets(eu.target, act.slotIdx, members, dummyPos, activeIndices);
         const stacks = Math.max(1, Math.min(5, Math.floor((eu.durationCt || cycleCt) / Math.max(1, cycleCt))));
         for (const ti of tgts) {
-          autoExUpBuff[ti] += eu.value * stacks;
+          autoExUpBuff[ti] += value * stacks;
         }
       }
       // Dynamic CT shorten & EX上昇 / EX absorb not encoded in static loop fields (audit batch)
@@ -4010,9 +4024,9 @@ export function analyzeSteadyLoop(dbIndex, team, loopConfig, damageEval = null, 
           }
           // Estimate steady-cycle elevator / warp (allyWarp) pull for the slowest/backmost non-acting ally
           for (const aw of sk.loop.allyWarp || []) {
-            const offBeat = validIndices.filter((ti) => !activeIndices.includes(ti));
-            if (offBeat.length === 0) continue;
-            const slowest = [...offBeat].sort((a, b) => members[b].ctMax - members[a].ctMax || b - a)[0];
+            // With only one ally off the action bar, アナ can shorten CT but cannot move the ally any closer.
+            if (aw.who === 'slowest_ct' && validIndices.length - activeIndices.length < 2) continue;
+            const [slowest] = resolveLoopTargets({ scope: 'slowest_ct' }, act.slotIdx, members, dummyPos, activeIndices);
             if (slowest != null) {
               const estWarpGain = Math.max(1, Math.min(8, Math.round((members[slowest].ctMax - CT_SHORTEN_FLOOR) * 0.5)));
               memberAdvanceReceived[slowest] += estWarpGain;
@@ -7427,13 +7441,16 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
                 }
               }
               // Ally elevator / warp to front-2 ally position (ネーゼマイン《悪戯》 EX1, 聖沙 EX1, ルルカ EX1, アポロ|ナギサ, アナ|水着, etc.)
-              // Snapshot pre-warp backmost group so subsequent backmost ctMods / chargeGrant target the EXACT warped unit(s)!
+              // Snapshot the selected units even when they already stand at the warp destination.
               let preWarpBackmost = null;
+              let preWarpSlowest = null;
               for (const aw of sk.loop.allyWarp || []) {
                 const validPosAll = validIndices.filter((ti) => positions[ti] != null);
                 const maxPosAll = validPosAll.length > 0 ? Math.max(...validPosAll.map((ti) => positions[ti])) : null;
                 if (aw.who === 'backmost' && maxPosAll != null) {
                   preWarpBackmost = validPosAll.filter((ti) => positions[ti] === maxPosAll);
+                } else if (aw.who === 'slowest_ct') {
+                  preWarpSlowest = resolveLoopTargets({ scope: aw.who }, i, members, positions, active);
                 }
                 const distinctOnTrack = [...new Set(validIndices.map((ti) => positions[ti]).filter((p) => p != null && p > 0))].sort((a, b) => a - b);
                 if (distinctOnTrack.length < 2) continue;
@@ -7443,9 +7460,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
                   const front3Pos = distinctOnTrack[1];
                   pickList = validIndices.filter((ti) => positions[ti] === front3Pos);
                 } else if (aw.who === 'slowest_ct') {
-                  const onTrackAll = validIndices.filter((ti) => positions[ti] != null && positions[ti] > 0);
-                  const slowest = [...onTrackAll].sort((a, b) => members[b].ctMax - members[a].ctMax || positions[b] - positions[a])[0];
-                  if (slowest != null) pickList = [slowest];
+                  pickList = preWarpSlowest;
                 } else {
                   const maxOnTrack = distinctOnTrack[distinctOnTrack.length - 1];
                   pickList = validIndices.filter((ti) => positions[ti] === maxOnTrack);
@@ -7468,7 +7483,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
                   }
                 }
               }
-              const targetCtx = { stealth, preWarpBackmost };
+              const targetCtx = { stealth, preWarpBackmost, preWarpSlowest };
               for (const cm of sk.loop.ctMods) {
                 if (cm.minEx && exGauge + spent < cm.minEx) continue;
                 if (cm.gate && !evalLoopClauseGate(cm.gate, loopGateCtx)) continue;
@@ -7546,6 +7561,8 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
               }
               for (const eu of sk.loop.exUp) {
                 if (eu.gate && !evalLoopClauseGate(eu.gate, loopGateCtx)) continue;
+                const value = getExUpValue(eu, members);
+                if (!value) continue;
                 const mEuRush = eu.raw && String(eu.raw).match(/ラッシュ(\d+)以上の時/);
                 if (mEuRush && rush < Number(mEuRush[1])) continue;
                 let euDur = eu.durationCt || 25;
@@ -7561,7 +7578,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
                 for (const ti of tgts) {
                   buffs[ti].push({
                     kind: 'exUp',
-                    value: eu.value,
+                    value,
                     remainingCt: euDur,
                     source: `${m.char} ${executed}`,
                   });
@@ -8868,6 +8885,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
  * (including `cap: 0` when one sub-effect has expired while another is still alive).
  */
 export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], maxRecords = 30, targetStepNum = null, damageStateOpt = null) {
+  const { targetNotes } = resolveEnemyTargets(damageStateOpt);
   const nextRecs = [];
   const seenKeys = new Set();
   const stateLabels = [];
@@ -8892,7 +8910,7 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
   const initCounters = tlRes?.initCounters || null;
   const validSlotIndices = members.map((m, idx) => (m?.valid ? idx : -1)).filter((idx) => idx >= 0);
 
-  const pushRec = (char, face, skill, uses = 1, overrides = {}, kind = 'ex') => {
+  const pushRec = (char, face, skill, uses = 1, overrides = {}, kind = 'ex', syncMeta = null) => {
     const k = `${char}|${face}|${skill}`;
     if (!dbIndex.skillByKey.has(k)) return false;
     if (seenKeys.has(k)) return false;
@@ -8901,7 +8919,7 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
       return false;
     }
     seenKeys.add(k);
-    nextRecs.push({ char, face, skill, uses, target: '自动', overrides, _syncSource: 'exloop' });
+    nextRecs.push({ char, face, skill, uses, target: '自动', overrides, _syncSource: 'exloop', ...(syncMeta ? { _syncMeta: syncMeta } : {}) });
     if (kind === 'state') stateLabels.push(uses === 0 && /^天啓LV\d+$/.test(skill) ? '天啓LV0' : skill);
     else if (kind === 'sister') sisterLabels.push(`${face}(主动×${uses})`);
     else if (kind === 'sister_passive') sisterLabels.push(`${face}(被动累计)`);
@@ -9049,9 +9067,7 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
     if (title === '降誕の聖夜竜' && baseSkill.startsWith('EX2') && eff.slot === 2) {
       const rawIsEnh = String(cast.rawExecuted || sk.skill || '').endsWith('（强化）');
       if (rawIsEnh) return true;
-      const tnRaw = damageStateOpt?.targetNotes;
-      const tnNum = tnRaw === '' || tnRaw == null ? null : Number(tnRaw);
-      return tnNum != null && Number.isFinite(tnNum) && tnNum >= 23;
+      return targetNotes !== '' && targetNotes >= 23;
     }
     if (title === '皇妃に仕える剣' && baseSkill.startsWith('EX2') && eff.type === '标记') {
       const validMembers = members.filter((mm) => mm?.valid);
@@ -9097,7 +9113,7 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
   };
 
   // Compute surviving uses + per-slot `cap`/`val`/`ref` overrides for a list of chronological casts of skill `sk`
-  const computeAliveSkillSpec = (sk, casts) => {
+  const computeAliveSkillSpec = (sk, casts, healDriveUses = 0) => {
     const activeEffs = (sk?.effects || []).filter((e) => e.type && e.type !== '不使用');
     const subGrants = parseSubAttrGrants(sk);
     const hasSubGrant =
@@ -9106,11 +9122,6 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
     const subGrantDur = subGrants.length > 0 ? Math.max(...subGrants.map((g) => g.durationCt || 40)) : 40;
     const subGrantAlive = hasSubGrant && casts.some((c) => evalCt - c.ct >= 0 && evalCt - c.ct < subGrantDur);
 
-    if (activeEffs.length === 0) {
-      return subGrantAlive
-        ? { maxAlive: 1, overrides: {}, hasEffects: true }
-        : { maxAlive: 0, overrides: {}, hasEffects: hasSubGrant };
-    }
     const alivePerSlot = [];
     for (const eff of activeEffs) {
       const aliveCasts = [];
@@ -9129,8 +9140,8 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
       alivePerSlot.push({ slot: eff.slot, eff, aliveCnt: effectiveAlive, aliveCasts: aliveCasts.slice(-effectiveAlive), isFixedOne });
     }
     const maxAlive = alivePerSlot.reduce((mx, x) => Math.max(mx, x.aliveCnt), 0);
-    if (maxAlive <= 0 && !subGrantAlive) return { maxAlive: 0, overrides: {}, hasEffects: true };
-    const finalMaxAlive = Math.max(maxAlive, subGrantAlive ? 1 : 0);
+    const finalMaxAlive = Math.max(maxAlive, subGrantAlive ? 1 : 0, healDriveUses);
+    if (finalMaxAlive <= 0) return { maxAlive: 0, overrides: {}, hasEffects: activeEffs.length > 0 || hasSubGrant };
     const overrides = {};
     for (const x of alivePerSlot) {
       // Only attach explicit `cap` override when this effect slot has fewer surviving layers than `finalMaxAlive`
@@ -9345,6 +9356,7 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
         enemyStatusAtCast: a.enemyStatusAtCast || null,
         hpPctBefore: a.partyHpPctBeforeCast != null ? a.partyHpPctBeforeCast : st.partyHpPctAfter,
         healDriveActive: Boolean(a.healDriveActiveAtCast),
+        isHealEx: Boolean(a.isHealEx),
         rushAtSkill: a.rushAtSkill ?? st.rushAfter ?? 0,
         stealthAlliesAtCast: Array.isArray(a.stealthAlliesAtCast) ? [...a.stealthAlliesAtCast] : null,
       };
@@ -9570,10 +9582,16 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
   for (const [key, casts] of exSkillCasts.entries()) {
     const sk = dbIndex.skillByKey.get(key);
     if (!sk) continue;
-    const spec = computeAliveSkillSpec(sk, casts);
+    // Heal Drive gives each eligible cast its own 25CT ATK layer. It can outlive 賀正状態
+    // and can expire before the skill's other effects. Keep both counts on a single row.
+    const isHeal = members[casts[0]?.slotIdx]?.profession === 'ヒール' && resolveSkillHealSpec(sk);
+    const healDriveUses = isHeal
+      ? casts.filter((c) => c.isHealEx && c.healDriveActive && evalCt - c.ct >= 0 && evalCt - c.ct < 25).length
+      : 0;
+    const spec = computeAliveSkillSpec(sk, casts, healDriveUses);
     if (spec.maxAlive > 0) {
       const [char, face, skill] = key.split('|');
-      pushRec(char, face, skill, spec.maxAlive, spec.overrides, 'ex');
+      pushRec(char, face, skill, spec.maxAlive, spec.overrides, 'ex', isHeal ? { healDriveUses } : null);
     } else if (spec.hasEffects) {
       expiredSkipped++;
     }
@@ -9814,5 +9832,10 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
       }
     : null;
 
-  return { records: nextRecs, exCount, stateLabels, sisterLabels, truncated, evalStep, evalCt, expiredSkipped, damageSnapshot };
+  // A damage-only notesRate cast has no Buff record. Sync its actual action snapshot
+  // without erasing the player's own entries or treating idle/failed EX steps as casts.
+  const notesRateOnly = Boolean(damageSnapshot && !evalSt.isWaitStep && !exCount && !stateLabels.length && !sisterLabels.length &&
+    damageSnapshot.slots.some((slot, i) => slot.acting === '是' && dbIndex.skillByKey.get(`${members[i].cardKey}|${slot.skill}`)?.notesRate));
+  const records = notesRateOnly ? (existingRecords || []).filter((r) => r._syncSource !== 'exloop').slice(0, maxRecords) : nextRecs;
+  return { records, exCount, stateLabels, sisterLabels, truncated, evalStep, evalCt, expiredSkipped, damageSnapshot, notesRateOnly };
 }

@@ -1,16 +1,15 @@
 # -*- coding: utf-8 -*-
-"""Fetch authoritative EX skill costs (EX1 / EX2 / EX1+ / EX2+) for all 302 cards from Wiki."""
-import concurrent.futures, gzip, html, json, pathlib, re, sys, urllib.request
-sys.stdout.reconfigure(encoding="utf-8")
+"""Fetch EX skill costs (EX1 / EX2 / EX1+ / EX2+) for the cached Wiki roster."""
+import concurrent.futures
+import gzip
+import html
+import pathlib
+import re
+import sys
+import urllib.request
 
-ROOT = pathlib.Path(r"c:\Users\Coskat\WorkBuddy\wb")
-sys.path.insert(0, str(ROOT / "kurusta-web" / "tools"))
-from fetch_wiki_max_stats import extract_all_wiki_cards
+OUT_PATH = pathlib.Path(__file__).resolve().parents[1] / "data" / "wiki_skill_costs.json"
 
-OUT_PATH = ROOT / "kurusta-web" / "data" / "wiki_skill_costs.json"
-
-cards = extract_all_wiki_cards()
-print(f"Fetching EX costs for {len(cards)} wiki cards...")
 
 def fetch_one(item):
     wk, rec = item
@@ -22,7 +21,7 @@ def fetch_one(item):
                 raw = resp.read()
                 if resp.headers.get("Content-Encoding") == "gzip":
                     raw = gzip.decompress(raw)
-                h = raw.decode("utf-8", "ignore")
+                h = raw.decode("utf-8")
             # Parse all skill header tables containing "スキル名" and "消費EX"
             entries = []
             for tab in re.findall(r"<table[^>]*>.*?</table>", h, re.S):
@@ -40,29 +39,43 @@ def fetch_one(item):
             last_err = str(e)
     return wk, {"entries": [], "error": last_err}
 
-results = {}
-with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
-    for wk, res in ex.map(fetch_one, cards.items()):
-        results[wk] = res
 
-OUT_PATH.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
+def main():
+    # Loading the roster, network access and publication are explicit CLI operations only.
+    if __package__:
+        from .fetch_wiki_max_stats import extract_all_wiki_cards
+        from .data_io import insert_unique, read_json, require, same_keys, write_json_atomic
+    else:
+        from fetch_wiki_max_stats import extract_all_wiki_cards
+        from data_io import insert_unique, read_json, require, same_keys, write_json_atomic
 
-non_std = []
-errors = []
-for wk, res in sorted(results.items()):
-    if res.get("error"):
-        errors.append((wk, res["error"]))
-    ents = res.get("entries", [])
-    if len(ents) < 2:
-        non_std.append((wk, "FEW_ENTRIES", ents))
-        continue
-    # Check if any cost is not standard (100 for EX1/EX1+, 200 for EX2/EX2+)
-    unusual = [e for e in ents if isinstance(e["cost"], int) and e["cost"] not in (100, 200)]
-    non_int = [e for e in ents if not isinstance(e["cost"], int)]
-    if unusual or non_int or (ents[0]["cost"] != 100) or (ents[1]["cost"] != 200):
-        non_std.append((wk, "NON_STD", ents))
+    cards = extract_all_wiki_cards()
+    previous = read_json(OUT_PATH) if OUT_PATH.exists() else {}
+    require(cards and set(previous) <= set(cards), "Empty or incomplete Wiki roster; retaining EX cost cache")
+    print(f"Fetching EX costs for {len(cards)} wiki cards...")
+    results = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as executor:
+        for key, record in executor.map(fetch_one, cards.items()):
+            insert_unique(results, key, record, "Wiki cost result")
+    same_keys(cards, results, "Wiki cost results")
 
-print(f"Saved {len(results)} cards to {OUT_PATH} (errors={len(errors)})")
-print(f"Non-standard EX cost cards: {len(non_std)}")
-for wk, kind, ents in non_std:
-    print(f"  [{kind}] {wk}: {[(e['skillName'], e['cost']) for e in ents]}")
+    for key, record in results.items():
+        require(not record.get("error"), f"{key}: {record.get('error')}")
+        entries = record["entries"]
+        costs = {}
+        for entry in entries:
+            name, price = entry["skillName"].strip(), entry["cost"]
+            require(name and (price == "ALL" or type(price) is int and price >= 0),
+                    f"{key}: invalid skill or price {entry}")
+            require(name not in costs or price == costs[name], f"{key}: conflicting prices for {name}")
+            costs[name] = price
+        old_names = {e["skillName"] for e in previous.get(key, {}).get("entries", [])}
+        require(len(costs) >= 2 and old_names <= set(costs), f"{key}: incomplete skill list")
+        if any(price not in (100, 200) for price in costs.values()) or [e["cost"] for e in entries[:2]] != [100, 200]:
+            print(f"  Non-standard EX: {key}: {costs}")
+    write_json_atomic(OUT_PATH, results, pretty=True)
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    main()

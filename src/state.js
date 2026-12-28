@@ -1,5 +1,6 @@
 // Application state, defaults (5 clean empty teams), persistence & backup import/export
 import { NORMAL_ENCHANT_BY_ID, OVER_ENCHANT_BY_ID, getDefaultEnchantsForProfession, getOverEnchantsForProfession } from './engine/constants.js';
+import { resolveEnemyTargets } from './engine/enemyNotes.js';
 
 const STORAGE_KEY = 'kurusta_calc_v3_state';
 
@@ -327,7 +328,7 @@ export function createDefaultDamageState() {
     showAxisOverview: false,
     enemyCount: 5,
     target: '敌3',
-    targetNotes: '',
+    enemyNotes: ['', '', '', '', ''],
     autoSisterPassive: true,
     autoRaidMechCut: true,
     mechCutDefaultVersion: 2,
@@ -411,6 +412,15 @@ function normalizeSkillRecordEntry(rec) {
   return out;
 }
 
+function normalizeDamageTargets(damage, source) {
+  // Read before merging the blank default array or clamping the saved target.
+  const { enemyCountGlobal, targetGlobalNum, enemyNotes } = resolveEnemyTargets(source || damage, { importing: true });
+  damage.enemyCount = enemyCountGlobal;
+  damage.target = `敌${targetGlobalNum}`;
+  damage.enemyNotes = enemyNotes;
+  delete damage.targetNotes;
+}
+
 function sanitizeTeamWorkspace(rawWs, rawSrcForCompat = null) {
   const defWs = createDefaultTeamWorkspace();
   const src = isPlainObject(rawWs) ? rawWs : {};
@@ -451,13 +461,7 @@ function sanitizeTeamWorkspace(rawWs, rawSrcForCompat = null) {
     }
     return sl;
   });
-  const ec = Math.max(1, Math.min(5, Math.floor(Number(ws.damage.enemyCount) || 5)));
-  ws.damage.enemyCount = ec;
-  const tgtMatch = String(ws.damage.target || '敌1').match(/敌(\d+)/);
-  const tgtNum = tgtMatch ? Number(tgtMatch[1]) : 1;
-  if (!Number.isInteger(tgtNum) || tgtNum < 1 || tgtNum > ec) {
-    ws.damage.target = `敌${Math.min(ec, Math.max(1, tgtNum || 1))}`;
-  }
+  normalizeDamageTargets(ws.damage, src.damage);
   if (!isPlainObject(ws.damage.unison)) ws.damage.unison = defWs.damage.unison;
   if (!Array.isArray(ws.damage.unison.enemies) || ws.damage.unison.enemies.length < 5) {
     ws.damage.unison.enemies = defWs.damage.unison.enemies;
@@ -996,13 +1000,7 @@ function sanitizeMergedState(def, merged, rawSrc = null) {
     }
     return sl;
   });
-  const ec = Math.max(1, Math.min(5, Math.floor(Number(out.damage.enemyCount) || 5)));
-  out.damage.enemyCount = ec;
-  const tgtMatch = String(out.damage.target || '敌1').match(/敌(\d+)/);
-  const tgtNum = tgtMatch ? Number(tgtMatch[1]) : 1;
-  if (!Number.isInteger(tgtNum) || tgtNum < 1 || tgtNum > ec) {
-    out.damage.target = `敌${Math.min(ec, Math.max(1, tgtNum || 1))}`;
-  }
+  normalizeDamageTargets(out.damage, rawSrc?.damage);
   if (!isPlainObject(out.damage.unison)) out.damage.unison = def.damage.unison;
   if (!Array.isArray(out.damage.unison.enemies) || out.damage.unison.enemies.length < 5) {
     out.damage.unison.enemies = def.damage.unison.enemies;

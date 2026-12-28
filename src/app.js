@@ -13,6 +13,7 @@ import {
   setGearPreset,
 } from './engine/constants.js';
 import { buildDbIndex, evaluateDamage, evaluateTimelineDamage } from './engine/damageEngine.js';
+import { normalizeEnemyNote } from './engine/enemyNotes.js';
 import { buildSteadySyncPlan, buildSyncedSkillRecords, simulateTimeline } from './engine/exLoopEngine.js';
 import { applyBulkRaidLeader, getRowActingSlotIndices, normalizeShieldLen, resolveRaidRowLeaderSlot, resolveRaidTimelinePlan } from './engine/raidEngine.js';
 import {
@@ -40,6 +41,8 @@ import {
   upgradeLegacyCardEnchants,
 } from './state.js';
 import { renderExLoopPage, renderExTracePopoverHtml } from './ui/exLoopView.js';
+import { closeSisterPicker, openSisterPicker } from './ui/sisterPicker.js';
+import { bindSearchInput } from './ui/searchInput.js';
 import { renderDamagePage } from './ui/damageView.js';
 import { renderSkillsPage, renderTeamPage } from './ui/teamSkillView.js';
 import { renderLibraryPage, renderRaidPage, renderScorePage } from './ui/raidLibView.js';
@@ -171,7 +174,7 @@ export function bootApp(db) {
       dmg: {
         ec: st.damage?.enemyCount,
         tgt: st.damage?.target,
-        tn: st.damage?.targetNotes,
+        tn: st.damage?.enemyNotes,
         asp: st.damage?.autoSisterPassive,
         amc: st.damage?.autoRaidMechCut,
         slots: st.damage?.slots,
@@ -191,8 +194,7 @@ export function bootApp(db) {
     mobileActiveTeamSlot = 0;
   }
 
-  function render() {
-    applyTheme();
+  function persistState() {
     const saveRes = saveState(state);
     if (!saveRes.ok && !saveFailNotified) {
       saveFailNotified = true;
@@ -200,6 +202,52 @@ export function bootApp(db) {
     } else if (saveRes.ok) {
       saveFailNotified = false;
     }
+  }
+
+  let pageSearch = null;
+  let liveNumTimer = null;
+  function queueNumericRender(input, delay) {
+    clearTimeout(liveNumTimer);
+    const timer = setTimeout(() => {
+      if (liveNumTimer === timer && input.isConnected) render();
+    }, delay);
+    liveNumTimer = timer;
+  }
+
+  function bindPageSearch(ctx) {
+    const input = rootEl.querySelector('#inp-team-query, #inp-lib-query');
+    if (!input) return null;
+    const team = input.id === 'inp-team-query';
+    return bindSearchInput(input, () => {
+      // Keep the native input and selection intact, even between consecutive conversions.
+      persistState();
+      const template = document.createElement('template');
+      template.innerHTML = team ? renderTeamPage(ctx) : renderLibraryPage(ctx);
+      const results = template.content.querySelectorAll('[data-search-results]');
+      rootEl.querySelectorAll('[data-search-results]').forEach((node, i) => {
+        // Moving individual options reselects a different entry as each one is removed.
+        node.replaceWith(results[i]);
+      });
+    }, {
+      delay: 140,
+      onCommit(value) {
+        if (team) state.teamFilter.query = value;
+        else {
+          state.library.query = value;
+          state.library.page = 1;
+        }
+      },
+    });
+  }
+
+  function render(editingEnemyNote = false) {
+    // A page, team or backup change invalidates any outstanding choice.
+    pageSearch?.dispose();
+    clearTimeout(liveNumTimer);
+    liveNumTimer = null;
+    closeSisterPicker();
+    applyTheme();
+    persistState();
 
     // Preserve focused input id, cursor position, and scroll positions across lightweight full re-render
     const samePageRender = prevRenderedPage === state.activePage;
@@ -329,7 +377,15 @@ export function bootApp(db) {
         </div>`
       : '';
 
-    rootEl.innerHTML = `
+    if (editingEnemyNote && samePageRender && state.activePage === 'damage') {
+      // Retain the active number field, its neighbours and all navigation controls.
+      // Replacing the form on blur would swallow the next click or Tab.
+      const fragment = document.createElement('template');
+      fragment.innerHTML = pageHtml;
+      for (const selector of ['#dmg-note-breakdown', '#dmg-results']) {
+        rootEl.querySelector(selector).replaceWith(fragment.content.querySelector(selector));
+      }
+    } else rootEl.innerHTML = `
       <div class="app-shell">
         <header class="mobile-topbar">
           <div class="mobile-topbar-brand">
@@ -360,6 +416,7 @@ export function bootApp(db) {
       </div>
     `;
 
+    pageSearch = bindPageSearch(ctx);
     const restoreScrollPositions = () => {
       if (!samePageRender) return;
       savedScrolls.forEach((pos, key) => {
@@ -521,6 +578,24 @@ export function bootApp(db) {
     return Number.isFinite(n) ? n : '';
   }
 
+  function setTeamSister(field, name) {
+    const team = state.teams[state.activeTeamIndex];
+    if (team[field] === name) return;
+    team[field] = name;
+    if (Array.isArray(state.exLoop?.timeline?.sisterInitTriggers)) {
+      state.exLoop.timeline.sisterInitTriggers[field === 'sister1' ? 0 : 1] = '';
+    }
+    render();
+  }
+
+  function setEnemyNote(input) {
+    const i = Number(input.dataset.dmgEnemyNotes);
+    const value = normalizeEnemyNote(input.value);
+    if (state.damage.enemyNotes[i] === value) return;
+    state.damage.enemyNotes[i] = value;
+    render(true);
+  }
+
   // Unified Click Handler
   rootEl.addEventListener('click', (ev) => {
     const expandNameEl = ev.target.closest('[data-expand-name]');
@@ -539,6 +614,18 @@ export function bootApp(db) {
     const btn = ev.target.closest('button');
     if (!btn) return;
 
+    if (btn.dataset.sisterPicker) {
+      pageSearch?.flush();
+      clearTimeout(liveNumTimer);
+      liveNumTimer = null;
+      const field = btn.dataset.sisterPicker;
+      openSisterPicker(dbIndex, field, state.teams[state.activeTeamIndex][field], (name) => {
+        if (!btn.isConnected) return;
+        setTeamSister(field, name);
+        rootEl.querySelector(`[data-sister-picker="${field}"]`)?.focus({ preventScroll: true });
+      });
+      return;
+    }
     if (btn.dataset.nav) {
       state.activePage = btn.dataset.nav;
       render();
@@ -1073,6 +1160,7 @@ export function bootApp(db) {
         synced.stateLabels.length === 0 &&
         synced.sisterLabels.length === 0 &&
         !hadPrevSynced &&
+        !synced.notesRateOnly &&
         !hasSyncedExtraHits
       ) {
         showToast('当前评估步没有存活的 EX 技能 Buff、觉醒/星纹状态或手填追加攻击次数');
@@ -1128,6 +1216,7 @@ export function bootApp(db) {
       if (synced.exCount > 0) parts.push(`${synced.exCount} 项存活 EX`);
       if (synced.stateLabels.length > 0) parts.push(`${synced.stateLabels.length} 项状态(${synced.stateLabels.join('、')})`);
       if (synced.sisterLabels.length > 0) parts.push(`Sister主动(${synced.sisterLabels.join('、')})`);
+      if (synced.notesRateOnly) parts.push('逐敌ノーツ伤害');
       if (parts.length === 0 && hasSyncedExtraHits) parts.push('当前步出手参数与追加攻击次数');
       const stepTag = synced.evalStep > 0 ? `第 #${synced.evalStep} 步 (T=${synced.evalCt}CT) ` : '';
       const skipNote = synced.expiredSkipped > 0 ? `，已过滤 ${synced.expiredSkipped} 项过期技能` : '';
@@ -1706,6 +1795,11 @@ export function bootApp(db) {
       render();
       return;
     }
+    if (el.dataset.dmgEnemyNotes != null) {
+      setEnemyNote(el);
+      el.value = state.damage.enemyNotes[Number(el.dataset.dmgEnemyNotes)];
+      return;
+    }
     if (el.dataset.dmgGlobal) {
       const f = el.dataset.dmgGlobal;
       if (f === 'enemyCount') {
@@ -2097,12 +2191,7 @@ export function bootApp(db) {
       return;
     }
     if (el.dataset.teamSister) {
-      state.teams[state.activeTeamIndex][el.dataset.teamSister] = el.value;
-      const si = el.dataset.teamSister === 'sister1' ? 0 : 1;
-      if (Array.isArray(state.exLoop?.timeline?.sisterInitTriggers)) {
-        state.exLoop.timeline.sisterInitTriggers[si] = '';
-      }
-      render();
+      setTeamSister(el.dataset.teamSister, el.value);
       return;
     }
 
@@ -2300,23 +2389,11 @@ export function bootApp(db) {
     }
   });
 
-  // Live input updates (debounced, preserving focus for search & EX timeline numeric controls)
-  let searchTimer = null;
-  let liveNumTimer = null;
+  // Live numeric controls. Search inputs are bound separately to preserve native IME state.
   rootEl.addEventListener('input', (ev) => {
     const el = ev.target;
-    if (el.id === 'inp-team-query') {
-      if (!state.teamFilter) state.teamFilter = { attr: '', race: '', prof: '', attackType: '', belonging: '', query: '' };
-      state.teamFilter.query = el.value;
-      clearTimeout(searchTimer);
-      searchTimer = setTimeout(render, 140);
-      return;
-    }
-    if (el.id === 'inp-lib-query') {
-      state.library.query = el.value;
-      state.library.page = 1;
-      clearTimeout(searchTimer);
-      searchTimer = setTimeout(render, 140);
+    if (el.dataset.dmgEnemyNotes != null) {
+      setEnemyNote(el);
       return;
     }
     if (el.dataset.tlStunned != null) {
@@ -2347,22 +2424,19 @@ export function bootApp(db) {
       if (f === 'sisterInitGauge') v = Math.min(100, v);
       if (f === 'stunnedEnemies') v = Math.min(5, Math.floor(v));
       state.exLoop.timeline[f] = v;
-      clearTimeout(liveNumTimer);
-      liveNumTimer = setTimeout(render, 200);
+      queueNumericRender(el, 200);
       return;
     }
     if (el.dataset.tlOpt) {
       state.exLoop.timeline[el.dataset.tlOpt] = parseNumOrEmpty(el.value);
-      clearTimeout(liveNumTimer);
-      liveNumTimer = setTimeout(render, 220);
+      queueNumericRender(el, 220);
       return;
     }
     if (el.dataset.tl && el.type === 'number') {
       const n = Number(el.value);
       if (!Number.isFinite(n) || n < 5) return;
       state.exLoop.timeline[el.dataset.tl] = Math.min(60, n);
-      clearTimeout(liveNumTimer);
-      liveNumTimer = setTimeout(render, 220);
+      queueNumericRender(el, 220);
       return;
     }
     if (el.dataset.steady && el.type === 'number') {
@@ -2370,8 +2444,7 @@ export function bootApp(db) {
       let v = Math.max(0, Number(el.value) || 0);
       if (el.dataset.steady === 'stunnedEnemies') v = Math.min(5, Math.floor(v));
       state.exLoop.steady[el.dataset.steady] = v;
-      clearTimeout(liveNumTimer);
-      liveNumTimer = setTimeout(render, 200);
+      queueNumericRender(el, 200);
     }
   });
 
@@ -2530,12 +2603,13 @@ export function bootApp(db) {
     }
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && pinnedExStep != null) hideExPopover();
+    if (!e.isComposing && e.keyCode !== 229 && e.key === 'Escape' && pinnedExStep != null) hideExPopover();
   });
 
   // Android hardware/gesture back button handler
   let lastBackPressAt = 0;
   window.addEventListener('kurusta-back', () => {
+    if (closeSisterPicker()) return;
     if (pinnedExStep != null || exPopoverEl.classList.contains('is-open')) {
       hideExPopover();
       return;

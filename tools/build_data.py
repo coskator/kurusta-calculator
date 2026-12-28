@@ -1,287 +1,27 @@
 # -*- coding: utf-8 -*-
-"""Build unified kurusta-web/data/database.json from:
-1. .クルスタ_简化版.ref/data/skill_catalog.json (v2.1.5 structured skills + effects)
-2. .クルスタ_简化版.ref/chars_all.json & sister.json (raw cards + sisters)
-3. Wiki テーブル/全キャラ総合 (cached to kurusta-web/data/wiki_char_stats.json)
-4. kurusta-html/src/skill-translations.json (Chinese reference translations)
-5. クルスタ伤害计算器ver2.1.5.xlsx (authoritative v2.1.5 skill/card fields, marks, heal/subattr specs)
+"""Build the native Web database offline from a formal workbook, reference snapshot and caches.
 
-Adds structured EX-loop metadata (exCost, notesAdvance, ctMod, exUp, exGain,
-exCostReduce, chargeGrant, rushGain, knockback) for every character & sister skill.
+Without an output path this command only validates inputs and prints the summary.
+Use --check to compare the complete result with the tracked Web database.
 """
-import gzip
-import html as _html
+import argparse
 import json
 import pathlib
 import re
 import sys
-import time
-import unicodedata
-import urllib.parse
-import urllib.request
-from datetime import date
 
-sys.stdout.reconfigure(encoding="utf-8")
-
-ROOT = pathlib.Path(__file__).resolve().parents[2]
-WEB_DIR = ROOT / "kurusta-web"
-DATA_DIR = WEB_DIR / "data"
-DATA_DIR.mkdir(parents=True, exist_ok=True)
-
-REF_DIR = ROOT / ".クルスタ_简化版.ref"
-WIKI_CACHE = DATA_DIR / "wiki_char_stats.json"
-WIKI_MAX_CACHE = DATA_DIR / "wiki_char_max_stats.json"
-WIKI_HTML_CACHE = DATA_DIR / "wiki_char_stats_raw.html"
-WIKI_ACC_CACHE = DATA_DIR / "wiki_accessories.json"
-WIKI_ACC_HTML_CACHE = DATA_DIR / "wiki_accessories_raw.html"
-WIKI_UA_CACHE = DATA_DIR / "wiki_unique_abilities.json"
-BWIKI_NAMES_CACHE = DATA_DIR / "bwiki_zh_names.json"
-SKILL_TR_V2_CACHE = DATA_DIR / "skill_translations_zh.json"
-OUT_DB = DATA_DIR / "database.json"
-
-
-def nfc(val):
-    """Normalize string values to Unicode NFC (e.g. NFD ウ+U+3099 -> NFC ヴ)."""
-    return unicodedata.normalize("NFC", val) if isinstance(val, str) else val
-
-
-def nfc_dict(d):
-    """Return a shallow dict with all string keys normalized to NFC (preferring explicit NFC on collisions)."""
-    if not isinstance(d, dict):
-        return {}
-    out = {}
-    for k, v in d.items():
-        nk = nfc(k)
-        if nk not in out or k == nk:
-            out[nk] = v
-    return out
-
-
-def strip_html(text: str) -> str:
-    if not text:
-        return ""
-    text = _html.unescape(text)
-    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.I)
-    text = re.sub(r"<[^>]+>", "", text)
-    return text.strip()
-
-
-def clean_ex_text(raw_html: str) -> tuple[str, str]:
-    """Return (ex_accelerated_text, raw_cleaned_text) where <span class='noacce'> is dropped for EX-accel."""
-    if not raw_html:
-        return "", ""
-    s = _html.unescape(raw_html)
-    # Remove non-acce span to get max-acce / EX-accelerated value
-    ex_only = re.sub(r'<span\s+class="noacce"[^>]*>.*?</span>', "", s, flags=re.S | re.I)
-    ex_only = strip_html(ex_only)
-    both = re.sub(r'<span\s+class="noacce"[^>]*>(.*?)</span>', r"[通]\1", s, flags=re.S | re.I)
-    both = re.sub(r'<span\s+class="acce"[^>]*>(.*?)</span>', r"[EX]\1", both, flags=re.S | re.I)
-    both = strip_html(both)
-    return ex_only, both
-
-
-def fetch_wiki_char_stats(force: bool = False) -> dict:
-    if WIKI_CACHE.exists() and not force:
-        return json.loads(WIKI_CACHE.read_text(encoding="utf-8"))
-
-    url = "https://twinklestarknights.wikiru.jp/?" + urllib.parse.quote("テーブル/全キャラ総合")
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-            "Accept-Encoding": "gzip, deflate",
-            "Accept-Language": "ja,en;q=0.8",
-        },
-    )
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        raw = resp.read()
-        if resp.headers.get("Content-Encoding") == "gzip":
-            raw = gzip.decompress(raw)
-    page_html = raw.decode("utf-8", errors="replace")
-    WIKI_HTML_CACHE.write_text(page_html, encoding="utf-8")
-
-    tables = re.findall(r"<table[^>]*>.*?</table>", page_html, re.S)
-    target_rows = []
-    for t in tables:
-        rows = re.findall(r"<tr[^>]*>.*?</tr>", t, re.S)
-        if len(rows) > 100:
-            target_rows = rows
-            break
-
-    stats_by_no = {}
-    for row in target_rows:
-        cells = [
-            re.sub(r"\s+", " ", strip_html(c)).strip()
-            for c in re.findall(r"<t[hd][^>]*>(.*?)</t[hd]>", row, re.S)
-        ]
-        if len(cells) < 17:
-            continue
-        no = cells[0].strip()
-        if not re.fullmatch(r"\d{6}", no):
-            continue
-
-        def to_num(val, default=0):
-            m = re.search(r"-?\d+(?:\.\d+)?", val or "")
-            if not m:
-                return default
-            v = float(m.group(0))
-            return int(v) if v.is_integer() else v
-
-        stats_by_no[no] = {
-            "no": no,
-            "rarity": to_num(cells[1], 3),
-            "wikiName": cells[3],
-            "yomi": cells[4],
-            "attribute": cells[5],
-            "race": cells[6],
-            "belong": cells[7],
-            "type": cells[8],
-            "attackType": cells[9],
-            "hp": to_num(cells[10], 0),
-            "atk": to_num(cells[11], 0),
-            "exInit": to_num(cells[12], 30),
-            "exUp": to_num(cells[13], 80),
-            "ctMin": to_num(cells[14], 15),
-            "ctMax": to_num(cells[15], 19),
-            "crit": to_num(cells[16], 5.0),
-            "releaseDate": cells[17] if len(cells) > 17 else "",
-            "obtain": cells[18] if len(cells) > 18 else "",
-        }
-
-    payload = {
-        "fetchedAt": date.today().isoformat(),
-        "source": url,
-        "count": len(stats_by_no),
-        "byNo": stats_by_no,
-    }
-    WIKI_CACHE.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"Fetched Wiki char stats: {len(stats_by_no)} cards")
-    return payload
-
-
-def fetch_wiki_accessories(force: bool = False) -> dict:
-    """Fetch & parse Wiki 装飾品一覧 and apply official Wiki 武具覚醒 Lv50 -> Lv60 exact mapping."""
-    if WIKI_ACC_CACHE.exists() and not force:
-        cached = json.loads(WIKI_ACC_CACHE.read_text(encoding="utf-8"))
-        if cached.get("level") == 60:
-            return cached
-
-    # Authoritative Wiki 武具覚醒・覚醒強化・エンチャント Lv50 -> Lv60 exact stat table
-    LV60_HP = {2073: 2436, 3456: 4061}
-    LV60_ATK = {432: 508, 720: 846}
-    LV60_EX = {60: 70, 100: 116}
-    LV60_EXUP = {30: 35, 50: 58}
-    LV60_CRIT = {14.4: 16.8}
-
-    url = "https://twinklestarknights.wikiru.jp/?" + urllib.parse.quote("装飾品一覧")
-    if WIKI_ACC_HTML_CACHE.exists() and not force:
-        page_html = WIKI_ACC_HTML_CACHE.read_text(encoding="utf-8", errors="replace")
-    else:
-        req = urllib.request.Request(
-            url,
-            headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                "Accept-Encoding": "gzip, deflate",
-                "Accept-Language": "ja,en;q=0.8",
-            },
-        )
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            raw = resp.read()
-            if resp.headers.get("Content-Encoding") == "gzip":
-                raw = gzip.decompress(raw)
-        page_html = raw.decode("utf-8", errors="replace")
-        WIKI_ACC_HTML_CACHE.write_text(page_html, encoding="utf-8")
-
-    tables = re.findall(r"<table[^>]*>.*?</table>", page_html, re.S)
-    target_table = max(tables, key=lambda t: len(re.findall(r"<tr", t)))
-    rows = re.findall(r"<tr[^>]*>.*?</tr>", target_table, re.S)
-
-    def to_num(val, default=0):
-        m = re.search(r"-?\d+(?:\.\d+)?", (val or "").replace(",", ""))
-        if not m:
-            return default
-        v = float(m.group(0))
-        return int(v) if v.is_integer() else v
-
-    items = []
-    for row in rows:
-        tds = re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)
-        if len(tds) < 11:
-            continue
-        clean = [re.sub(r"\s+", " ", strip_html(c)).strip() for c in tds]
-        no = clean[0]
-        if not re.fullmatch(r"\d{6}", no):
-            continue
-        hrefs = [urllib.parse.unquote(h.lstrip("./?")) for h in re.findall(r'href="(\./\?[^"]+)"', tds[2])]
-        title = ""
-        char = ""
-        for h in hrefs:
-            m = re.match(r"［([^］]+)］(.*)", h)
-            if m:
-                title, char = m.group(1).strip(), m.group(2).strip()
-                break
-        if not title:
-            m = re.search(r"［([^］]+)］(.*)", clean[2])
-            if m:
-                title, char = m.group(1).strip(), m.group(2).strip()
-        acc_name = clean[2].split("［")[0].strip() if "［" in clean[2] else clean[2]
-        hp_50 = int(to_num(clean[4], 0))
-        atk_50 = int(to_num(clean[5], 0))
-        ex_50 = int(to_num(clean[6], 0))
-        exup_50 = int(to_num(clean[7], 0))
-        ct_raw = int(to_num(clean[8], 0))
-        ct_delta = -abs(ct_raw) if ct_raw else 0
-        crit_50 = float(to_num(clean[9], 0))
-
-        # Upgrade Lv50 -> Lv60 using exact Wiki 武具覚醒・覚醒強化 table (fail-fast if unexpected value appears)
-        if hp_50 and hp_50 not in LV60_HP:
-            raise RuntimeError(f"Unexpected Lv50 accessory HP={hp_50} for {clean[2]}")
-        if atk_50 and atk_50 not in LV60_ATK:
-            raise RuntimeError(f"Unexpected Lv50 accessory ATK={atk_50} for {clean[2]}")
-        if ex_50 and ex_50 not in LV60_EX:
-            raise RuntimeError(f"Unexpected Lv50 accessory EX={ex_50} for {clean[2]}")
-        if exup_50 and exup_50 not in LV60_EXUP:
-            raise RuntimeError(f"Unexpected Lv50 accessory EXUp={exup_50} for {clean[2]}")
-        if crit_50 and round(crit_50, 2) not in LV60_CRIT:
-            raise RuntimeError(f"Unexpected Lv50 accessory Crit={crit_50} for {clean[2]}")
-
-        hp_v = LV60_HP.get(hp_50, 0)
-        atk_v = LV60_ATK.get(atk_50, 0)
-        ex_v = LV60_EX.get(ex_50, 0)
-        exup_v = LV60_EXUP.get(exup_50, 0)
-        crit_v = LV60_CRIT.get(round(crit_50, 2), 0.0) if crit_50 else 0.0
-        ability = clean[10]
-        m_first_ct = re.search(r"初回行動CT-(\d+)", ability)
-        first_ct_delta = -int(m_first_ct.group(1)) if m_first_ct else 0
-
-        items.append({
-            "no": no,
-            "name": acc_name,
-            "title": title,
-            "char": char,
-            "type": clean[3],
-            "level": 60,
-            "hp": hp_v,
-            "atk": atk_v,
-            "exInit": ex_v,
-            "exUp": exup_v,
-            "ctDelta": ct_delta,
-            "firstCtDelta": first_ct_delta,
-            "crit": crit_v,
-            "lv50": {"hp": hp_50, "atk": atk_50, "exInit": ex_50, "exUp": exup_50, "crit": crit_50},
-            "ability": ability,
-        })
-
-    payload = {
-        "fetchedAt": date.today().isoformat(),
-        "source": url,
-        "level": 60,
-        "count": len(items),
-        "items": items,
-    }
-    WIKI_ACC_CACHE.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"Parsed Wiki accessories (Lv60 Awakened MAX): {len(items)} items")
-    return payload
+if __package__:
+    from .data_io import DATA_DIR, REF_DIR, choose_workbook, indexed, nfc, project_metadata, read_json, require, same_keys, write_candidate
+    from .data_sources import PROFESSIONS, cost_key, load_caches, load_catalog, load_workbook_libraries, wiki_key
+    from .translate_skills import SISTER_FIELDS, check_translations, generate_translations
+    from .web_rules import apply_web_rules
+    from .balance_20261228 import apply_balance
+else:
+    from data_io import DATA_DIR, REF_DIR, choose_workbook, indexed, nfc, project_metadata, read_json, require, same_keys, write_candidate
+    from data_sources import PROFESSIONS, cost_key, load_caches, load_catalog, load_workbook_libraries, wiki_key
+    from translate_skills import SISTER_FIELDS, check_translations, generate_translations
+    from web_rules import apply_web_rules
+    from balance_20261228 import apply_balance
 
 
 def _strip_balanced_parens(text: str) -> str:
@@ -406,6 +146,10 @@ def _parse_target_scope(clause: str) -> dict:
         return {"scope": scope, "rank": int(m.group(1)), "filter": _extract_filter(m.group(2))}
     if re.search(r"最前方(?:にいる|の)|一番前(?:にいる|の)", c) and not re.search(r"敵", c.split("最前")[0] if "最前" in c else c.split("一番前")[0]):
         return {"scope": "frontmost", "filter": _extract_filter(c)}
+    if "ATKが一番高い味方1人" in c:
+        return {"scope": "highest_atk", "filter": []}
+    if "または自身に付与されたサブ属性と同じ属性の味方" in c:
+        return {"scope": "filtered_allies", "filter": _extract_filter(c), "includeSelfSubAttr": True}
     if re.search(r"ATKが一番低い味方", c):
         return {"scope": "lowest_atk", "filter": []}
     if re.search(r"固有ゲージを所持している味方", c):
@@ -571,6 +315,7 @@ def parse_loop_effects(skill_label: str, text: str, is_sister: bool = False) -> 
     last_target = {"scope": "all_allies", "filter": []}
     bullet_block_gate = {}
 
+    enemy_target = False
     for cl in clauses:
         # Ignore reactive on-hit / barrier-broken / enemy-action / rumble-win / counter triggers (not immediate on cast)
         if "バリアが削られる度に" in cl or "敵の行動終了後" in cl or "ランブルトリガー" in cl or "カウンター[" in cl:
@@ -623,6 +368,11 @@ def parse_loop_effects(skill_label: str, text: str, is_sister: bool = False) -> 
                     break
                 continue
 
+        # Bare delay clauses inherit enemy targeting across e.g. damage / knockback / delay.
+        if re.match(r"敵(?:単体|全体)", cl_body):
+            enemy_target = True
+        elif "味方" in cl_body or "自身の" in cl_body:
+            enemy_target = False
         tgt = _parse_target_scope(cl)
         if tgt["scope"] == "inherit":
             tgt = dict(last_target)
@@ -747,7 +497,8 @@ def parse_loop_effects(skill_label: str, text: str, is_sister: bool = False) -> 
                         key=lambda x: x["maxHpPct"],
                     )
                 m_cb = re.search(r"[（(](.+?)(?:の?場合|の時)[、,]?\s*(\d+)(?:[～〜~](\d+))?[）)]", sub_cl)
-                if m_cb and not hp_thresholds:
+                # Sister distance thresholds are evaluated by the timeline against the target's actual position.
+                if m_cb and not hp_thresholds and not (is_sister and "対象のノーツが" in m_cb.group(1)):
                     cond_txt = m_cb.group(1)
                     bmin = float(m_cb.group(2))
                     bmax = float(m_cb.group(3) or m_cb.group(2))
@@ -762,12 +513,15 @@ def parse_loop_effects(skill_label: str, text: str, is_sister: bool = False) -> 
                         "onOverheal": ("オーバーヒール状態" in cond_txt and "フルオーバーヒール" not in cond_txt),
                         "onHealDrive": "ヒールドライブ状態" in cond_txt,
                         "onCharged": "チャージ状態" in cond_txt,
-                        "onEnemyAtkDown": "ATKダウン" in cond_txt,
-                        "onTargetStunned": "スタン中" in cond_txt,
                         "minRush": int(m_cb_rush.group(1)) if m_cb_rush else 0,
                         "min": bmin,
                         "max": bmax,
                     }
+                    # Preserve the sparse Web shape for optional enemy gates.
+                    if cond_bonus["hasSubAttr"] or "ATKダウン" in cond_txt:
+                        cond_bonus["onEnemyAtkDown"] = "ATKダウン" in cond_txt
+                    if cond_bonus["hasSubAttr"] or "スタン中" in cond_txt:
+                        cond_bonus["onTargetStunned"] = "スタン中" in cond_txt
                 adv_entry = {
                     "target": sub_tgt,
                     "min": vmin,
@@ -821,6 +575,8 @@ def parse_loop_effects(skill_label: str, text: str, is_sister: bool = False) -> 
                     m_pv = re.search(r"(\d+(?:\.\d+)?)[％%]", pt)
                     if m_pv:
                         ct_cb = {"pct": float(m_pv.group(1)), "raw": pt}
+                        if "さらに" in pt:
+                            ct_cb["additive"] = True
                         if "チャージ状態" in pt:
                             ct_cb["onCharged"] = True
                         if "の場合" in pt:
@@ -845,7 +601,7 @@ def parse_loop_effects(skill_label: str, text: str, is_sister: bool = False) -> 
                 })
 
         m_ct_d = re.search(r"行動CT(?:を)?\s*(\d+(?:\.\d+)?)[％%]遅延", cl_flat)
-        if m_ct_d and "敵" not in cl_flat[: m_ct_d.start()]:
+        if m_ct_d and "敵" not in cl_flat[: m_ct_d.start()] and not (enemy_target and cl_flat.startswith("行動CT")):
             m_tail = re.search(r"遅延[（(](\d+)CT[）)]", cl)
             dur = int(m_tail.group(1)) if m_tail else 10
             ct_cb = None
@@ -951,7 +707,7 @@ def parse_loop_effects(skill_label: str, text: str, is_sister: bool = False) -> 
                 m_r = re.search(r"ラッシュ数が(\d+)増加", cl)
                 refund_gate = dict(eg_gate)
                 if "minRush" not in refund_gate:
-                    if m_ref_r := re.search(r"ラッシュ(\d+)以上の時[^/。]*EX還元を付与", full_text):
+                    if m_ref_r := re.search(r"ラッシュ(\d+)以上の時[^/。]*EX還元を付与", clean):
                         refund_gate["minRush"] = int(m_ref_r.group(1))
                 ex_gain.append({
                     "kind": "ex_refund",
@@ -1071,12 +827,17 @@ def parse_loop_effects(skill_label: str, text: str, is_sister: bool = False) -> 
         elif "ラッシュ増加数が倍" in cl:
             m_d = re.search(r"[（(](\d+)CT[）)]", cl)
             rg_tgt = {"scope": "self", "filter": []} if "自身の通常攻撃" in cl_body else tgt
+            rush_gate = dict(cl_gate)
+            if "左2レーンにいる味方2体のタイプが同じ時" in cl:
+                rush_gate["left2SameProf"] = True
+            if m_ex := re.search(r"EXゲージが(\d+)以上の状態で使用した時", cl):
+                rush_gate["minEx"] = int(m_ex.group(1))
             rush_gain.append({
                 "mode": "double",
                 "target": rg_tgt,
                 "value": 2,
                 "durationCt": int(m_d.group(1)) if m_d else 5,
-                "gate": dict(cl_gate) if cl_gate else None,
+                "gate": rush_gate or None,
                 "raw": cl,
             })
 
@@ -1134,211 +895,26 @@ def parse_loop_effects(skill_label: str, text: str, is_sister: bool = False) -> 
     }
 
 
-def load_v215_workbook_extras():
-    """Extract authoritative v2.1.5 角色库, 技能库, and シスター sheet metadata."""
-    import openpyxl
-
-    wb_path = ROOT / "クルスタ伤害计算器ver2.1.6.xlsx"
-    wb = openpyxl.load_workbook(wb_path, data_only=True)
-    wb_f = openpyxl.load_workbook(wb_path, data_only=False)
-
-    # Role library (角色库): A=角色, B=卡面, C=键, D=编号, E=属性, F=阵营, G=类型, H=攻击类型, I=所属, J=定位, K=状态异常, L=固有/觉醒名, M=通常状态, N=觉醒状态/神属性?
-    ws_role = wb["角色库"]
-    role_headers = [nfc(ws_role.cell(3, c).value) for c in range(1, ws_role.max_column + 1)]
-    cards_from_xl = {}
-    for r in range(4, ws_role.max_row + 1):
-        name = nfc(ws_role.cell(r, 1).value)
-        title = nfc(ws_role.cell(r, 2).value)
-        if not name or not title:
-            continue
-        row_dict = {role_headers[c - 1]: nfc(ws_role.cell(r, c).value) for c in range(1, len(role_headers) + 1) if role_headers[c - 1]}
-        cards_from_xl[f"{name}|{title}"] = row_dict
-
-    # Skill library (技能库)
-    ws_sk = wb["技能库"]
-    ws_sk_f = wb_f["技能库"]
-    sk_headers = [nfc(ws_sk.cell(3, c).value) for c in range(1, ws_sk.max_column + 1)]
-    skills_from_xl = {}
-    for r in range(4, ws_sk.max_row + 1):
-        a, b, c_name = nfc(ws_sk.cell(r, 1).value), nfc(ws_sk.cell(r, 2).value), nfc(ws_sk.cell(r, 3).value)
-        if not a or not b or not c_name:
-            continue
-        key = f"{a}|{b}|{c_name}"
-        row_vals = {}
-        row_forms = {}
-        for ci in range(1, len(sk_headers) + 1):
-            h = sk_headers[ci - 1]
-            if not h:
-                continue
-            row_vals[h] = nfc(ws_sk.cell(r, ci).value)
-            fv = ws_sk_f.cell(r, ci).value
-            if isinstance(fv, str) and fv.startswith("="):
-                row_forms[h] = nfc(fv)
-        skills_from_xl[key] = {"row": r, "vals": row_vals, "forms": row_forms}
-
-    # Sister sheet (シスター)
-    ws_sis = wb["シスター"]
-    sis_headers = [nfc(ws_sis.cell(3, c).value) for c in range(1, ws_sis.max_column + 1)]
-    sisters_from_xl = []
-    for r in range(4, ws_sis.max_row + 1):
-        nm = nfc(ws_sis.cell(r, 1).value)
-        if not nm:
-            continue
-        sisters_from_xl.append({sis_headers[c - 1]: nfc(ws_sis.cell(r, c).value) for c in range(1, len(sis_headers) + 1) if sis_headers[c - 1]})
-
-    # Default inputs snapshot from ver2.1.5 for reference / parity fixture
-    wb.close()
-    wb_f.close()
-    return cards_from_xl, skills_from_xl, sisters_from_xl, role_headers, sk_headers
-
-
-def main():
-    wiki = fetch_wiki_char_stats(force=False)
-    wiki_by_no = wiki["byNo"]
-    wiki_max_records = {}
-    if WIKI_MAX_CACHE.exists():
-        wm_json = json.loads(WIKI_MAX_CACHE.read_text(encoding="utf-8"))
-        wiki_max_records = wm_json.get("byKey") or wm_json.get("byNo") or {}
-
-    # Build title+char index over wiki_max_records (NEVER join by 6-digit `no`, since las-ely.net and Wiki IDs diverge!)
-    def _norm_title(s: str) -> str:
-        return re.sub(r"[\s・･!！?？★☆♪♥♡～〜~「」『』\[\]［］()（）]", "", s or "").lower()
-
-    wiki_max_by_title = {}
-    wiki_max_by_ntitle = {}
-    for wm in wiki_max_records.values():
-        t = (wm.get("title") or "").strip()
-        if t:
-            wiki_max_by_title.setdefault(t, []).append(wm)
-            wiki_max_by_ntitle.setdefault(_norm_title(t), []).append(wm)
-
-    # Load Wiki unique accessories (Lv50 MAX) and index by title + normalized title
-    wiki_acc = fetch_wiki_accessories(force=False)
-    wiki_acc_by_title = {}
-    wiki_acc_by_ntitle = {}
-    for acc_rec in wiki_acc.get("items", []):
-        t = (acc_rec.get("title") or "").strip()
-        if t:
-            wiki_acc_by_title.setdefault(t, []).append(acc_rec)
-            wiki_acc_by_ntitle.setdefault(_norm_title(t), []).append(acc_rec)
-
-    prof_to_norm = {
-        "ATK": "アタック", "DEF": "ディフェンス", "HEAL": "ヒール",
-        "SPD": "スピード", "SUP": "サポート",
-    }
-
-    catalog = json.loads((REF_DIR / "data" / "skill_catalog.json").read_text(encoding="utf-8"))
-    chars_raw = json.loads((REF_DIR / "chars_all.json").read_text(encoding="utf-8"))
-    chars_by_no = {c["no"]: c for c in chars_raw}
-    sister_raw = json.loads((REF_DIR / "sister.json").read_text(encoding="utf-8"))
-
-    # Load BWIKI Chinese names (302 cards + 77 sisters) & rewritten v2 skill translations (949 skills + 77 sisters)
-    bwiki_names = {"chars": {}, "cards": {}, "sisters": {}}
-    if BWIKI_NAMES_CACHE.exists():
-        bwiki_names = json.loads(BWIKI_NAMES_CACHE.read_text(encoding="utf-8"))
-    bwiki_chars_zh = nfc_dict(bwiki_names.get("chars") or {})
-    bwiki_cards_zh = nfc_dict(bwiki_names.get("cards") or {})
-    bwiki_sisters_zh = nfc_dict(bwiki_names.get("sisters") or {})
-
-    skill_tr_v2 = {"skills": {}, "sisters": {}}
-    if SKILL_TR_V2_CACHE.exists():
-        skill_tr_v2 = json.loads(SKILL_TR_V2_CACHE.read_text(encoding="utf-8"))
-    tr_v2_skills = nfc_dict(skill_tr_v2.get("skills") or {})
-    tr_v2_sisters = nfc_dict(skill_tr_v2.get("sisters") or {})
-
-    # Fallback legacy Chinese translations keyed by source text (only used if v2 missing)
-    tr_path = ROOT / "kurusta-html" / "src" / "skill-translations.json"
-    tr_by_source = {}
-    if tr_path.exists():
-        tr_data = json.loads(tr_path.read_text(encoding="utf-8-sig"))
-        for entry in (tr_data.get("entries") or {}).values():
-            src = (entry.get("source") or "").strip()
-            zh = (entry.get("zh") or "").strip()
-            if src and zh:
-                tr_by_source[src] = zh
-
-    wiki_ua_by_key = {}
-    if WIKI_UA_CACHE.exists():
-        try:
-            ua_payload = json.loads(WIKI_UA_CACHE.read_text(encoding="utf-8"))
-            wiki_ua_by_key = nfc_dict(ua_payload.get("byKey") or {})
-        except Exception as exc:
-            print(f"WARN: failed to load {WIKI_UA_CACHE}: {exc}")
-
-    cards_xl, skills_xl, sisters_xl, role_headers, sk_headers = load_v215_workbook_extras()
-    print(f"Loaded v2.1.5 workbook: cards={len(cards_xl)}, skills={len(skills_xl)}, sisters={len(sisters_xl)}")
-
-    # Build unified cards list
+def build_records(workbook, data_dir=DATA_DIR, ref_dir=REF_DIR):
+    cards_xl, skills_xl = load_workbook_libraries(workbook)
+    cat_by_key, sister_raw = load_catalog(ref_dir, cards_xl, skills_xl)
+    names, panels, equipment, wiki_ua_by_key, costs, sources = load_caches(data_dir, cards_xl)
+    sources = {"excelBaseline": workbook.name, **sources}
+    print(f"Workbook {workbook}: {len(cards_xl)} cards, {len(skills_xl)} skills")
+    bwiki_cards_zh, bwiki_sisters_zh = names["cards"], names["sisters"]
     cards = []
-    card_index = {}
-    matched_wiki = 0
-    mismatch_errors = []
-
     for card_key, rdata in cards_xl.items():
-        name, title = card_key.split("|", 1)
+        name, title = card_key.split("|")
         no = str(rdata.get("编号") or "").strip().lstrip("'")
-        is_sister = (name == "シスター")
-        attr_xl = rdata.get("属性") or ""
-        prof_xl = rdata.get("类型") or ""
-        prof_norm = prof_to_norm.get(prof_xl, prof_xl)
-
-        w_max = None
-        if not is_sister:
-            cands = wiki_max_by_title.get(title) or wiki_max_by_ntitle.get(_norm_title(title)) or []
-            if len(cands) == 1:
-                w_max = cands[0]
-            elif len(cands) > 1:
-                base_nm = name.split("《")[0].split("(")[0].split("（")[0]
-                for cand in cands:
-                    if cand.get("char") == name or cand.get("baseChar") == base_nm or (cand.get("baseChar") and cand.get("baseChar") in name):
-                        if prof_to_norm.get(cand.get("type"), cand.get("type")) == prof_norm:
-                            w_max = cand
-                            break
-                if not w_max:
-                    for cand in cands:
-                        if cand.get("char") == name or (cand.get("baseChar") and cand.get("baseChar") in name):
-                            w_max = cand
-                            break
-                if not w_max:
-                    w_max = cands[0]
-
-            if w_max:
-                matched_wiki += 1
-                w_prof_norm = prof_to_norm.get(w_max.get("type"), w_max.get("type"))
-                if (prof_norm and w_prof_norm != prof_norm) or (attr_xl and w_max.get("attr") != attr_xl):
-                    mismatch_errors.append(
-                        f"Card {card_key} ({attr_xl}/{prof_norm}) mismatched Wiki {w_max.get('wikiNo')} {w_max.get('title')} ({w_max.get('attr')}/{w_prof_norm})"
-                    )
-            else:
-                mismatch_errors.append(f"Card {card_key} ({attr_xl}/{prof_norm}) not found in wiki_char_max_stats.json")
-
-        w_init = (w_max.get("init") if w_max else None) or None
-
-        acc_match = None
-        if not is_sister:
-            acc_cands = wiki_acc_by_title.get(title) or wiki_acc_by_ntitle.get(_norm_title(title)) or []
-            if len(acc_cands) == 1:
-                acc_match = acc_cands[0]
-            elif len(acc_cands) > 1:
-                base_nm = name.split("《")[0].split("(")[0].split("（")[0]
-                for cand in acc_cands:
-                    if cand.get("char") == name or (base_nm and base_nm in (cand.get("char") or "")):
-                        if prof_to_norm.get(cand.get("type"), cand.get("type")) == prof_norm:
-                            acc_match = cand
-                            break
-                if not acc_match:
-                    for cand in acc_cands:
-                        if cand.get("char") == name or (base_nm and base_nm in (cand.get("char") or "")):
-                            acc_match = cand
-                            break
-                if not acc_match:
-                    acc_match = acc_cands[0]
-            if not acc_match:
-                mismatch_errors.append(f"Card {card_key} not found in wiki_accessories.json")
+        is_sister = name == "シスター"
+        attr_xl = rdata["属性"]
+        prof_norm = PROFESSIONS.get(rdata["类型"], rdata["类型"])
+        wk = wiki_key(name, title)
+        w_max = None if is_sister else panels[wk]
+        acc_match = None if is_sister else equipment[wk]
 
         # Attach Wiki star-level unique abilities (ユニークアビリティ) when present
-        ua_rec = wiki_ua_by_key.get(card_key) or {}
-        raw_uas = ua_rec.get("uniqueAbilities") or []
+        raw_uas = [] if is_sister else wiki_ua_by_key[card_key]["uniqueAbilities"]
         parsed_uas = []
         for u in raw_uas:
             st_lbl = str(u.get("star") or "").strip()
@@ -1352,11 +928,10 @@ def main():
         # Resolve BWIKI Chinese name & card title
         if is_sister:
             card_name_zh = "Sister"
-            card_title_zh = bwiki_sisters_zh.get(title) or ""
+            card_title_zh = bwiki_sisters_zh[title]
         else:
-            c_zh_info = bwiki_cards_zh.get(card_key) or {}
-            card_name_zh = c_zh_info.get("nameZh") or bwiki_chars_zh.get(name) or ""
-            card_title_zh = c_zh_info.get("titleZh") or ""
+            card_name_zh = bwiki_cards_zh[card_key]["nameZh"]
+            card_title_zh = bwiki_cards_zh[card_key]["titleZh"]
 
         # Default card.stats uses MAX (LV100, 親愛度LV30, ★5, コアLV3) without equipment/accessory
         card_obj = {
@@ -1366,7 +941,7 @@ def main():
             "title": title,
             "titleZh": card_title_zh,
             "no": no,
-            "wikiNo": w_max.get("wikiNo", "") if w_max else "",
+            "wikiNo": w_max["wikiNo"] if w_max else "",
             "isSister": is_sister,
             "attribute": attr_xl,
             "race": rdata.get("阵营") or rdata.get("种族") or "",
@@ -1393,29 +968,14 @@ def main():
                 "crit": acc_match["crit"],
                 "ability": acc_match["ability"],
             } if acc_match else None,
-            "stats": {
-                "hp": w_max["hp"] if w_max else 0,
-                "atk": w_max["atk"] if w_max else 0,
-                "exInit": w_max["exInit"] if w_max else 40,
-                "exUp": w_max["exUp"] if w_max else 100,
-                "ctMin": w_max["ctMin"] if w_max else 15,
-                "ctMax": w_max["ctMax"] if w_max else 19,
-                "crit": w_max["crit"] if w_max else 6.0,
-                "weight": w_max["weight"] if w_max else 30,
-                "rarity": w_max.get("rarity", 3) if w_max else 3,
-                "releaseDate": w_max.get("releaseDate", "") if w_max else "",
-                "obtain": w_max.get("obtain", "") if w_max else "",
-                "source": w_max.get("source", "wiki_max_core3") if w_max else "missing",
-                "core3Corrected": w_max.get("core3Corrected", []) if w_max else [],
-                "init": w_init,
-            } if not is_sister else None,
+            "stats": {field: w_max[field] for field in (
+                "hp", "atk", "exInit", "exUp", "ctMin", "ctMax", "crit", "weight", "rarity",
+                "releaseDate", "obtain", "source", "core3Corrected", "init",
+            )} if w_max else None,
         }
-        card_index[card_key] = len(cards)
         cards.append(card_obj)
 
-    if mismatch_errors:
-        raise RuntimeError("Wiki card identity/profession mismatch:\n  " + "\n  ".join(mismatch_errors[:20]))
-
+    card_index = indexed(cards, "key", "cards")
     # Authoritative Wiki individual-page errata where the summary table (シスタースキル効果一覧) had typos
     SISTER_PASSIVE_ERRATA = {
         "ネーゼマイン【悪戯】": (
@@ -1426,11 +986,10 @@ def main():
 
     # Also build Sister details lookup (normalize newlines in names & look up race from dict)
     sisters = []
-    races_map = sister_raw.get("races", {}) if isinstance(sister_raw.get("races"), dict) else {}
-    for row in sister_raw.get("rows", []):
-        if len(row) < 9:
-            continue
-        sis_name = re.sub(r"\s+", "", (row[1] or ""))
+    races_map = sister_raw["races"]
+    for row in sister_raw["rows"]:
+        row = [nfc(value) for value in row]
+        sis_name = re.sub(r"\s+", "", row[1])
         passive_txt = (row[4] or "").strip()
         if sis_name in SISTER_PASSIVE_ERRATA:
             old_s, new_s = SISTER_PASSIVE_ERRATA[sis_name]
@@ -1439,21 +998,20 @@ def main():
         target_txt = (row[6] or "").strip()
         active_txt = (row[7] or "").strip()
         charge_speed = (row[8] or "").strip()
-        sis_tr = tr_v2_sisters.get(sis_name) or {}
         sisters.append({
             "name": sis_name,
-            "nameZh": bwiki_sisters_zh.get(sis_name) or "",
+            "nameZh": bwiki_sisters_zh[sis_name],
             "attribute": (row[2] or "").strip(),
             "type": (row[3] or "").strip(),
-            "race": races_map.get(sis_name, ""),
+            "race": races_map[sis_name],
             "passiveText": passive_txt,
-            "passiveZh": sis_tr.get("passiveZh") or "",
+            "passiveZh": "",
             "trigger": trigger_txt,
-            "triggerZh": sis_tr.get("triggerZh") or "",
+            "triggerZh": "",
             "activeTarget": target_txt,
-            "activeTargetZh": sis_tr.get("activeTargetZh") or "",
+            "activeTargetZh": "",
             "activeText": active_txt,
-            "activeZh": sis_tr.get("activeZh") or "",
+            "activeZh": "",
             "chargeSpeed": charge_speed,
             "obtain": (row[9] or "").strip() if len(row) > 9 else "",
             "releaseDate": (row[10] or "").strip() if len(row) > 10 else "",
@@ -1461,55 +1019,16 @@ def main():
             "activeLoop": parse_loop_effects("アクティブ", active_txt, is_sister=True),
         })
 
-    # Map catalog records by legacy_key for structured metadata (NFC-normalized)
-    cat_by_key = {nfc(rec["legacy_key"]): rec for rec in catalog["records"]}
-
-    # Load authoritative Wiki EX skill costs (fixes 300-cost Guardian Angels & 0-cost skills)
-    wiki_costs_path = ROOT / "kurusta-web" / "data" / "wiki_skill_costs.json"
-    wiki_costs_by_card = {}
-    if wiki_costs_path.exists():
-        raw_wc = json.loads(wiki_costs_path.read_text(encoding="utf-8"))
-        for wk, info in raw_wc.items():
-            norm_wk = wk.replace("（", "(").replace("）", ")")
-            wiki_costs_by_card[wk] = info.get("entries", [])
-            wiki_costs_by_card[norm_wk] = info.get("entries", [])
-
-    def lookup_wiki_ex_cost(title_s, name_s, sk_label_s, sk_name_s):
-        wk1 = f"{title_s}|{name_s}"
-        wk2 = wk1.replace("（", "(").replace("）", ")")
-        ents = wiki_costs_by_card.get(wk1) or wiki_costs_by_card.get(wk2)
-        if not ents:
-            return None
-        norm_target = re.sub(r"[\s・＋+]", "", sk_name_s or "")
-        if norm_target:
-            for e in ents:
-                if isinstance(e.get("cost"), int):
-                    if re.sub(r"[\s・＋+]", "", e.get("skillName", "")) == norm_target:
-                        return e["cost"]
-        int_ents = [e for e in ents if isinstance(e.get("cost"), int)]
-        if len(int_ents) in (2, 3) and not (title_s == "流星ライダー" and name_s == "アポロ"):
-            if sk_label_s.startswith("EX1"):
-                return int_ents[0]["cost"]
-            if sk_label_s.startswith("EX2+"):
-                return int_ents[-1]["cost"]
-            if sk_label_s.startswith("EX2"):
-                return int_ents[1]["cost"]
-        return None
-
-    # Build unified skills list from v2.1.5 技能库 (preserving exact v2.1.5 records & order)
+    # Workbook rows are authoritative for actual numbers. The catalog contributes stable IDs and references.
     skills = []
-    loop_stats = {"notes": 0, "ct": 0, "exUp": 0, "exGain": 0, "exReduce": 0, "charge": 0, "trMatched": 0}
-
-    # Locate special helper columns in 技能库 headers
-    # In 技能库: columns 1..74 include 角色, 卡面, 技能, 键, 技能名, 倍率, 次数, 范围, 6x7 effects, 原文, 全文, var_type, var_coef, var_cap, extra_hits, subattr_*, heal_*, etc.
     for key, sinfo in skills_xl.items():
         vals = sinfo["vals"]
         forms = sinfo["forms"]
-        cat = cat_by_key.get(key)
+        cat = cat_by_key[key]
         name, title, skill_label = key.split("|", 2)
         is_sister = (name == "シスター")
 
-        # Extract 6 effect slots directly from v2.1.5 Excel values (plus catalog structured fields where matching)
+        # Extract the six effect slots and any conditional formulas.
         effects = []
         for idx in range(1, 7):
             etype = vals.get(f"效果{idx}类型")
@@ -1522,13 +1041,13 @@ def main():
             econd = vals.get(f"效果{idx}条件") or ""
             edur = vals.get(f"效果{idx}持续CT")
 
-            # Check if v2.1.5 attached dynamic formulas (battle_conditions / enju_unison / player_inputs / fix_ixion_gate)
+            # Retain current source formula metadata, including the actual workbook row.
             f_val = forms.get(f"效果{idx}数值%")
             f_ref = forms.get(f"效果{idx}参照数")
             f_cond = forms.get(f"效果{idx}条件")
 
             cat_eff = None
-            if cat and idx - 1 < len(cat.get("effects", [])):
+            if idx - 1 < len(cat["effects"]):
                 cat_eff = cat["effects"][idx - 1]
 
             # Recover original ungated base value when Excel cached 0 due to default-team gate
@@ -1593,22 +1112,13 @@ def main():
                     "refTags": [],
                     "dynamicFormula": None,
                 })
-        zh_tr = tr_v2_skills.get(key) or tr_by_source.get(full_text.strip()) or tr_by_source.get(effect_text.strip()) or ""
-        if zh_tr:
-            loop_stats["trMatched"] += 1
-
-        # Parse EX-loop structured effects
         loop_meta = parse_loop_effects(skill_label, full_text, is_sister=is_sister)
-        if not is_sister and not loop_meta["consumeAll"] and (skill_label.startswith("EX1") or skill_label.startswith("EX2")):
-            wc = lookup_wiki_ex_cost(title, name, skill_label, str(vals.get("技能名") or ""))
-            if wc is not None:
-                loop_meta["exCost"] = wc
-        if loop_meta["notesAdvance"]: loop_stats["notes"] += 1
-        if loop_meta["ctMods"]: loop_stats["ct"] += 1
-        if loop_meta["exUp"]: loop_stats["exUp"] += 1
-        if loop_meta["exGain"]: loop_stats["exGain"] += 1
-        if loop_meta["exCostReduce"]: loop_stats["exReduce"] += 1
-        if loop_meta["chargeGrant"]: loop_stats["charge"] += 1
+        if not is_sister and skill_label.startswith(("EX1", "EX2")):
+            price = costs[wiki_key(name, title)].get(cost_key(vals["技能名"]))
+            require(price is not None and (price == "ALL") == loop_meta["consumeAll"],
+                    f"{key}: missing or conflicting EX cost for {vals['技能名']}")
+            if price != "ALL":
+                loop_meta["exCost"] = price
 
         # Extract heal & subattr & extra hits metadata from 技能库 columns
         heal_base = vals.get("治療量・基数％（自动・勿删）") or 0
@@ -1656,22 +1166,15 @@ def main():
                 elif re.search(r"敵単体(?:に|の)", dmg_prefix):
                     raw_range = "单体"
 
-        if is_sister:
-            sk_name_zh = "Sister"
-            sk_title_zh = bwiki_sisters_zh.get(title) or ""
-        else:
-            sk_c_zh = bwiki_cards_zh.get(f"{name}|{title}") or {}
-            sk_name_zh = sk_c_zh.get("nameZh") or bwiki_chars_zh.get(name) or ""
-            sk_title_zh = sk_c_zh.get("titleZh") or ""
-
+        card = card_index[f"{name}|{title}"]
         skills.append({
             "key": key,
-            "id": cat["id"] if cat else f"skill:{key}",
+            "id": cat["id"],
             "cardKey": f"{name}|{title}",
             "name": name,
-            "nameZh": sk_name_zh,
+            "nameZh": card["nameZh"],
             "title": title,
-            "titleZh": sk_title_zh,
+            "titleZh": card["titleZh"],
             "skill": skill_label,
             "skillName": str(vals.get("技能名") or ""),
             "skillCategory": str(vals.get("技能分类") or ""),
@@ -1687,7 +1190,7 @@ def main():
             "effects": effects,
             "effectText": effect_text,
             "fullText": full_text,
-            "zhText": zh_tr,
+            "zhText": "",
             "heal": {
                 "base": float(heal_base) if isinstance(heal_base, (int, float)) else 0.0,
                 "coef": float(heal_coef) if isinstance(heal_coef, (int, float)) else 0.0,
@@ -1703,40 +1206,120 @@ def main():
             "loop": loop_meta,
         })
 
-    # Extract accessory attr-count+1 cards (from 01_head / 02_parse convention)
-    acc_attr_count_cards = []
-    for c in chars_raw:
-        # Known cards whose accessory grants 属性计数+1 (ルヴィネ 新たなる女神の器, アポロ プリティドール, etc.)
-        pass
+    apply_web_rules(cards, skills, sisters)
+    sources["balance"] = apply_balance(cards, skills, data_dir, parse_loop_effects)
+    return {"sources": sources, "cards": cards, "skills": skills, "sisters": sisters}
 
-    db = {
-        "version": "3.2.2",
-        "dataDate": "2026-12-21",
-        "builtAt": date.today().isoformat(),
-        "sources": {
-            "excelBaseline": "クルスタ伤害计算器ver2.1.6.xlsx",
-            "wikiStats": wiki["source"],
-            "wikiStatsCount": wiki["count"],
-        },
-        "summary": {
-            "totalCards": len(cards),
-            "charCards": sum(1 for c in cards if not c["isSister"]),
-            "sisterCards": sum(1 for c in cards if c["isSister"]),
-            "wikiStatsMatched": matched_wiki,
-            "totalSkills": len(skills),
-            "loopCoverage": loop_stats,
-        },
-        "cards": cards,
-        "skills": skills,
-        "sisters": sisters,
+
+LOOP_FIELDS = {
+    "notes": "notesAdvance", "ct": "ctMods", "exUp": "exUp", "exGain": "exGain",
+    "exReduce": "exCostReduce", "charge": "chargeGrant",
+}
+
+
+def summarize(records):
+    """Count final records, not source rows, parser hits or the number of individual effects."""
+    cards, skills, sisters = records["cards"], records["skills"], records["sisters"]
+    chars = [c for c in cards if not c["isSister"]]
+    localized = {
+        "cards": sum(bool(c["nameZh"].strip() and c["titleZh"].strip()) for c in cards),
+        "skills": sum(bool(s["zhText"].strip()) for s in skills),
+        "sisters": sum(all(s[k].strip() for k in ("nameZh", *SISTER_FIELDS)) for s in sisters),
+    }
+    coverage = {k: sum(bool(s["loop"][field]) for s in skills) for k, field in LOOP_FIELDS.items()}
+    coverage["trMatched"] = localized["skills"]
+    return {
+        "totalCards": len(cards), "charCards": len(chars), "sisterCards": len(cards) - len(chars),
+        "wikiStatsMatched": sum(bool(c["wikiNo"] and c["stats"]["source"] == "wiki_max_core3") for c in chars),
+        "totalSkills": len(skills), "loopCoverage": coverage, "translationCoverage": localized,
     }
 
-    OUT_DB.write_text(json.dumps(db, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    size_kb = OUT_DB.stat().st_size / 1024
-    print(f"Wrote {OUT_DB} ({size_kb:.1f} KB)")
-    print("Summary:", json.dumps(db["summary"], ensure_ascii=False, indent=2))
-    print("Skill headers sample:", sk_headers[:12], "...", sk_headers[-14:])
+
+def validate_database(db):
+    cards = indexed(db["cards"], "key", "final card")
+    skills = indexed(db["skills"], "key", "final skill")
+    sisters = indexed(db["sisters"], "name", "final Sister")
+    indexed(db["skills"], "id", "final skill ID")
+    same_keys(cards, {s["cardKey"] for s in skills.values()}, "skill owners")
+    same_keys({c["title"] for c in cards.values() if c["isSister"]}, sisters, "Sister details")
+    for key, item in skills.items():
+        card = cards[item["cardKey"]]
+        require(key == f"{item['cardKey']}|{item['skill']}" and
+                all(card[k] == item[k] for k in ("name", "title", "nameZh", "titleZh", "isSister")),
+                f"Skill/card identity mismatch: {key}")
+        require(all(isinstance(item["loop"][k], list) for k in LOOP_FIELDS.values()), f"Invalid EX loop: {key}")
+    summary = summarize(db)
+    require(db["summary"] == summary, "Stale database summary")
+    require(summary["charCards"] == summary["wikiStatsMatched"] == db["sources"]["wikiMaxStatsCount"],
+            "Missing MAX panels")
+    for group, count in summary["translationCoverage"].items():
+        require(count == len(db[group]), f"Incomplete Chinese coverage: {group} {count}/{len(db[group])}")
+
+
+def compact_numbers(value):
+    # Match the native Web JSON convention (45, not 45.0) without altering fractional values.
+    if isinstance(value, dict):
+        return {key: compact_numbers(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [compact_numbers(item) for item in value]
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
+
+
+def translate_records(records, data_dir):
+    return generate_translations(records["skills"], records["sisters"], read_json(data_dir / "translation_overrides.json"))
+
+
+def build_database(workbook, *, data_dir=DATA_DIR, ref_dir=REF_DIR, translations=None):
+    metadata = project_metadata()
+    records = build_records(workbook, data_dir, ref_dir)
+    candidate = translate_records(records, data_dir)
+    cache = read_json(translations or data_dir / "skill_translations_zh.json")
+    check_translations(candidate, cache)
+    for skill in records["skills"]:
+        skill["zhText"] = cache["skills"][skill["key"]]
+    for sister in records["sisters"]:
+        sister.update(cache["sisters"][sister["name"]])
+    db = compact_numbers({**metadata, "sources": records["sources"], "summary": summarize(records), **records})
+    validate_database(db)
+    return db
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--workbook", "--xlsx", type=pathlib.Path, help="Default: newest numeric release in the workspace root.")
+    parser.add_argument("--cache-dir", type=pathlib.Path, default=DATA_DIR, help="Local input cache; no downloads.")
+    parser.add_argument("--ref-dir", type=pathlib.Path, default=REF_DIR, help="Reference snapshot directory.")
+    parser.add_argument("--translations", type=pathlib.Path, help="Reviewed replacement translation cache for this run.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--output", "--out", type=pathlib.Path, help="Isolated database candidate (.json).")
+    mode.add_argument("--draft-translations", type=pathlib.Path, help="Generate translations before accepting a changed source.")
+    mode.add_argument("--check", action="store_true", help="Compare the full rebuild with the tracked Web database.")
+    args = parser.parse_args()
+    workbook = choose_workbook(args.workbook)
+    output = args.output or args.draft_translations
+    if output:
+        path = output.resolve()
+        require(not path.is_relative_to(args.cache_dir.resolve()) and not path.is_relative_to(args.ref_dir.resolve())
+                and (not args.translations or path != args.translations.resolve()), "Output would overwrite a source")
+    if args.draft_translations:
+        require(not args.translations, "Choose either --translations or --draft-translations")
+        records = build_records(workbook, args.cache_dir, args.ref_dir)
+        write_candidate(args.draft_translations, translate_records(records, args.cache_dir), pretty=True)
+        return
+    db = build_database(workbook, data_dir=args.cache_dir, ref_dir=args.ref_dir, translations=args.translations)
+    print(json.dumps({k: db[k] for k in ("version", "dataDate", "sources", "summary")}, ensure_ascii=False, indent=2))
+    if args.check:
+        tracked = DATA_DIR / "database.json"
+        require(read_json(tracked) == db, "Tracked Web database differs. Use --output to inspect an isolated rebuild.")
+        print(f"Verified {tracked}")
+    elif args.output:
+        write_candidate(args.output, db)
+    else:
+        print("Validated in memory. Use --output to write a candidate or --check to verify the tracked Web file.")
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
     main()
