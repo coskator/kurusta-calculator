@@ -1218,19 +1218,21 @@ table.ex-pop-table tr.ex-tr-fail td { background: rgba(255, 107, 129, 0.1); }
 .cl-entry-summary {
   font-size: 12.5px; color: var(--text-muted); margin: 0 0 10px; line-height: 1.55;
 }
-.cl-sec-list { display: flex; flex-direction: column; gap: 8px; }
+.cl-sec-list { display: flex; flex-direction: column; gap: 10px; }
 .cl-sec-row {
-  display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 9px; align-items: start;
+  display: flex; flex-direction: column; gap: 5px; align-items: flex-start;
 }
 .cl-sec-row ul {
-  margin: 0; padding-left: 16px; font-size: 12.5px; line-height: 1.6; color: var(--text);
+  margin: 0; padding-left: 18px; font-size: 12.5px; line-height: 1.6; color: var(--text); width: 100%;
 }
 .cl-sec-row li { margin-bottom: 3px; }
 .cl-sec-row li:last-child { margin-bottom: 0; }
 .cl-kind-pill {
   display: inline-flex; align-items: center; justify-content: center;
-  height: 20px; border-radius: 5px; font-size: 10.5px; font-weight: 700;
-  margin-top: 2px; border: 1px solid transparent;
+  min-height: 22px; padding: 2px 9px; border-radius: 5px;
+  font-size: 11px; font-weight: 700; line-height: 1.35;
+  border: 1px solid transparent; max-width: 100%;
+  white-space: normal; word-break: break-word;
 }
 .cl-kind-pill.kind-feat { background: var(--green-soft); color: var(--green); border-color: rgba(56, 214, 163, 0.34); }
 .cl-kind-pill.kind-fix { background: var(--gold-soft); color: var(--gold); border-color: rgba(246, 199, 86, 0.34); }
@@ -1239,8 +1241,7 @@ table.ex-pop-table tr.ex-tr-fail td { background: rgba(255, 107, 129, 0.1); }
   .cl-timeline { padding-left: 14px; }
   .cl-timeline::before { left: 3px; }
   .cl-entry::before { left: -15px; width: 8px; height: 8px; }
-  .cl-sec-row { grid-template-columns: 1fr; gap: 4px; }
-  .cl-kind-pill { width: fit-content; padding: 0 7px; }
+  .cl-sec-row { gap: 4px; }
 }
 @media (max-width: 640px) {
   .help-grid { grid-template-columns: 1fr; }
