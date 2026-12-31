@@ -613,9 +613,9 @@ test('Sister passive & active EX-loop and notes-advance integration across stead
   assert.ok(tlRes.steps[1].sisterGaugesAfter[0] > step1.sisterGaugesAfter[0], 'Sister gauge continues recharging on subsequent steps');
 });
 
-test('Database integrity: 305/305 title-matched Wiki MAX+Core3 stats with zero profession drift', () => {
+test('Database integrity: 307/307 title-matched Wiki MAX+Core3 stats with zero profession drift', () => {
   const chars = db.cards.filter((c) => !c.isSister);
-  assert.equal(chars.length, 305);
+  assert.equal(chars.length, 307);
   for (const c of chars) {
     assert.equal(c.stats?.source, 'wiki_max_core3', `${c.key} must have real Wiki MAX+Core3 stats`);
     assert.ok(c.stats.atk > 500 && c.stats.hp > 2000, `${c.key} stats must be full LV100+Core3 values`);
@@ -3938,17 +3938,17 @@ test('Per-card global enchant memory (cardEnchants) & 5-profession GOD defaults:
   assert.equal(v2Partial.teams[3].members[1].normalEnchants[0].type, 'ATK', 'resetAllCardEnchantsToDefault restores DEF ソフィア to ATK/HP/普攻RUSH');
 });
 
-test('Standard Weapon (648 ATK + 30 EX上昇) + Armor (2073 HP + 30 EX上昇) + 305/305 Wiki Unique Accessories integration', () => {
+test('Standard Weapon (648 ATK + 30 EX上昇) + Armor (2073 HP + 30 EX上昇) + 307/307 Wiki Unique Accessories integration', () => {
   assert.equal(DEFAULT_WEAPON_STATS.atk, 648);
   assert.equal(DEFAULT_WEAPON_STATS.exUp, 30);
   assert.equal(DEFAULT_ARMOR_STATS.hp, 2073);
   assert.equal(DEFAULT_ARMOR_STATS.exUp, 30);
 
-  // 1. All 305 character cards in database.json carry Wiki Lv60 MAX accessory data
+  // 1. All 307 character cards in database.json carry Wiki Lv60 MAX accessory data
   const charCards = db.cards.filter((c) => !c.isSister);
-  assert.equal(charCards.length, 305);
+  assert.equal(charCards.length, 307);
   const missingAcc = charCards.filter((c) => !c.accessory || !c.accessory.name);
-  assert.equal(missingAcc.length, 0, `All 305 cards must have Wiki accessory data (missing: ${missingAcc.map((c) => c.key).join(', ')})`);
+  assert.equal(missingAcc.length, 0, `All 307 cards must have Wiki accessory data (missing: ${missingAcc.map((c) => c.key).join(', ')})`);
 
   // 2. Spot-check key Wiki Lv60 accessories & combined standard weapon + armor + accessory totals
   const stdTeam = { useStandardEquip: true };
@@ -7003,14 +7003,14 @@ test('Character 累加型 fixes, Sasha New Year (新春晴餅/觉醒/段数), Ne
 });
 
 test('Star-level Unique Abilities (ユニークアビリティ ★3/★4/★5): database coverage, initial gauges/counters, skill scaling, durations, mechanics & sync parity', () => {
-  // 1. Database coverage: all 39 cards with Wiki uniqueAbilities are attached and mapped in STAR_UNIQUE_ABILITIES
+  // 1. Every Wiki ability has a matching rule, and every rule still has a card.
   const uaCards = db.cards.filter((c) => !c.isSister && Array.isArray(c.uniqueAbilities) && c.uniqueAbilities.length > 0);
-  assert.equal(uaCards.length, 39, 'All 39 Wiki Unique Ability cards (38 star-UA + クロト《厄災》 LV1) present in database.json');
+  assert.equal(uaCards.length, 41, '40 star abilities and クロト《厄災》 LV1');
   for (const c of uaCards) {
     const resolved5 = resolveCardStarAbility(c.key, 'C3');
     assert.ok(resolved5, `STAR_UNIQUE_ABILITIES covers ${c.key}`);
   }
-  assert.equal(Object.keys(STAR_UNIQUE_ABILITIES).length, 39);
+  assert.deepEqual(new Set(Object.keys(STAR_UNIQUE_ABILITIES)), new Set(uaCards.map(c => c.key)));
 
   // 2. Initial Awake Gauge scaling (★3=0, ★4=+1/+5, ★5~C3=+2/+10) & manual override priority
   const makeSoloTeam = (char, face, tier) => {
@@ -7169,9 +7169,9 @@ test('Star-level Unique Abilities (ユニークアビリティ ★3/★4/★5): 
   }
 });
 
-test('BWIKI Chinese names (305 cards + 78 sisters) & rewritten terminology-accurate skill translations (961/961)', () => {
+test('Chinese names (307 cards + 78 sisters) & rewritten terminology-accurate skill translations (967/967)', () => {
   const charCards = dbIndex.db.cards.filter((c) => !c.isSister);
-  assert.equal(charCards.length, 305, '305 character cards');
+  assert.equal(charCards.length, 307, '307 character cards');
   for (const c of charCards) {
     assert.ok(c.nameZh && c.nameZh.trim().length > 0, `Card ${c.key} has nameZh`);
     assert.ok(c.titleZh && c.titleZh.trim().length > 0, `Card ${c.key} has titleZh`);
@@ -7202,8 +7202,8 @@ test('BWIKI Chinese names (305 cards + 78 sisters) & rewritten terminology-accur
   assert.equal(dbIndex.formatSisterLabel('ルルカ【Xmas】'), 'ルルカ【Xmas】（露露卡【Xmas】）');
   assert.equal(dbIndex.formatSisterLabelCompact('ルルカ【Xmas】'), 'ルルカ【Xmas】（露露卡）');
 
-  // 961/961 Skills rewritten zhText quality checks
-  assert.equal(dbIndex.db.skills.length, 961, '961 total skills');
+  // 967/967 Skills rewritten zhText quality checks
+  assert.equal(dbIndex.db.skills.length, 967, '967 total skills');
   const banned = ['印章', '星球骑士', '神圣我方', '增加2倍', '访问', '激活', '黑暗属性', '火属性', '第1个', '敌方全名', '敌方单名'];
   for (const sk of dbIndex.db.skills) {
     assert.ok(sk.zhText && sk.zhText.trim().length > 0, `Skill ${sk.key} has non-empty zhText`);
@@ -11988,6 +11988,19 @@ test('v3.3.0 Codex 3.2.9 re-review & skill-text audit fixes (01/03/04/07/09/10/1
     smT57.damage.sourceMode = 'manual';
     synT57.damageSnapshot.slots.forEach((v, j) => Object.assign(smT57.damage.slots[j], v));
     assert.equal(evaluateDamage(dbIndex, smT57).charResults[0].normalExp, dmgT57.charResults[0].normalExp, '16 Step 4 synced manual matches live normalExp');
+  }
+});
+
+test('Kourei New Year EX2+ cuts one target shield at its variable rate, EX1 and EX2 only count the normal attack', () => {
+  const state = createDefaultState();
+  Object.assign(state.teams[0].members[0], { char: '煌嶺', face: '女帝新春モード', tier: 'C3' });
+  state.damage.slots[0].skill = 'EX2+';
+  const dmg = evaluateDamage(dbIndex, state);
+  assert.equal(dmg.charResults[0].skillTotalRate, 3000);
+  const rows = [null, ...['EX1', 'EX2', 'EX2+'].map(action => ({ actions: [action] }))];
+  for (const [adv1, mult] of [['', 1], ['水', 10]]) {
+    const raid = evaluateRaid(dbIndex, dmg, { round: 'r1', adv1, adv2: '', enemies: 5, rows });
+    assert.deepEqual(raid.rows.slice(1, 4).map(r => r.perChar[0]), [10, 10, 20].map(cut => cut * mult));
   }
 });
 

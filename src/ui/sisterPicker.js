@@ -8,7 +8,7 @@ function esc(s) {
 
 export function renderSisterPickerButton(field) {
   return `<button type="button" class="btn btn-xs sis-pick-open" data-sister-picker="${field}" aria-haspopup="dialog" aria-label="筛选 S${field.slice(-1)} Sister">
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 2.5h13L10 8v4.2L6 14V8z"/></svg>筛选</button>`;
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 2.5h13L10 8v4.2L6 14V8z"/></svg><span>筛选</span></button>`;
 }
 
 export function renderSisterFilterOptions(options, selected = '') {
@@ -36,22 +36,24 @@ export function renderSisterCandidate({ s, loopSpec }, slot, current) {
   return `<li class="sis-choice${selected ? ' is-current' : ''}">
     <div class="sis-choice-name">
       <strong>${esc(label)}</strong>
-      ${s.name !== label ? `<span lang="ja">${esc(s.name)}</span>` : ''}
-      <div><span class="badge el-${esc(s.attribute)}">${esc(s.attribute)}</span> ${esc(s.race)}</div>
-      <div>${speed.estimated ? '充能未标注' : `充能 ${esc(s.chargeSpeed)}`} · 槽 ${speed.maxGauge}${speed.estimated ? '（估）' : ''}</div>
+      ${s.name !== label ? `<span class="sis-choice-jp" lang="ja">${esc(s.name)}</span>` : ''}
+      <div class="sis-choice-traits"><span class="badge el-${esc(s.attribute)}">${esc(s.attribute)}</span><span class="sis-choice-race">${esc(s.race)}</span></div>
+      <div class="sis-choice-gauge">${speed.estimated ? '充能未标注' : `充能 ${esc(s.chargeSpeed)}`} · 槽 ${speed.maxGauge}${speed.estimated ? '（估）' : ''}</div>
     </div>
     <div class="sis-choice-effects">
-      <div><b>被动</b>${esc(brief)}</div>
-      <div><b>主动</b>${esc(sisterBrief(active))}</div>
-      <div class="sis-choice-trigger"><b>触发</b>${esc(trigger)}</div>
-      <details><summary>完整效果与日文原文</summary>
-        <div><b>被动</b>${esc(passive)}</div>
-        ${target ? `<div><b>目标</b>${esc(target)}</div>` : ''}
-        <div><b>主动</b>${esc(active)}</div>
-        <div lang="ja">${esc([s.passiveText, s.trigger, s.activeTarget, s.activeText].filter(Boolean).join('\n').replace(/;&br/g, '\n'))}</div>
+      <div class="sis-choice-line"><span class="sis-row-tag is-passive">被动</span><span>${esc(brief)}</span></div>
+      <div class="sis-choice-line"><span class="sis-row-tag is-active">主动</span><span>${esc(sisterBrief(active))}</span></div>
+      <div class="sis-choice-line sis-choice-trigger"><span class="sis-row-tag is-trigger">触发</span><span>${esc(trigger)}</span></div>
+      <details class="sis-choice-details"><summary>完整效果与日文原文</summary>
+        <div class="sis-choice-details-body">
+          <div><b>被动</b>${esc(passive)}</div>
+          ${target ? `<div><b>目标</b>${esc(target)}</div>` : ''}
+          <div><b>主动</b>${esc(active)}</div>
+          <div lang="ja">${esc([s.passiveText, s.trigger, s.activeTarget, s.activeText].filter(Boolean).join('\n').replace(/;&br/g, '\n'))}</div>
+        </div>
       </details>
     </div>
-    <button type="button" class="btn btn-sm ${selected ? '' : 'btn-primary'}" data-pick-sister="${esc(s.name)}"
+    <button type="button" class="btn btn-sm ${selected ? 'is-selected' : 'btn-primary'}" data-pick-sister="${esc(s.name)}"
       aria-label="${slot} ${selected ? '已选' : '选用'}${esc(label)}" ${selected ? 'disabled' : ''}>${selected ? '已选' : '选用'}</button>
   </li>`;
 }
@@ -73,19 +75,24 @@ export function openSisterPicker(dbIndex, field, current, onPick) {
   const attrs = [['', '全部属性'], ...ATTRIBUTES.map((a) => [a, a === '闇' ? '闇（暗）' : a])];
   const races = [['', '全部种族'], ...RACES.map((r) => [r, r === '人間' ? '人間（人族）' : r])];
   const touch = window.matchMedia('(pointer: coarse)').matches;
+  const curLabel = dbIndex.getSisterZh(current) || current || '未选择';
   dialog.innerHTML = `<header>
-    <div><h2 id="sis-picker-title">${slot} · 选择 Sister</h2>
-      <div>当前　${esc(dbIndex.getSisterZh(current) || current || '未选择')}</div>
+    <div class="sis-pick-head-info">
+      <div class="sis-pick-title-row">
+        <span class="ex-sis-slot-tag">${slot}</span>
+        <h2 id="sis-picker-title">选择 Sister</h2>
+        <span class="sis-pick-cur-pill">当前 · ${esc(curLabel)}</span>
+      </div>
     </div>
-    <button class="btn btn-sm" type="button" data-sis-cancel ${touch ? 'autofocus' : ''}>取消</button>
+    <button class="btn btn-sm" type="button" data-sis-cancel ${touch ? 'autofocus' : ''}>关闭</button>
   </header>
   <form class="sis-pick-filters" autocomplete="off">
-    <input type="text" name="query" placeholder="中日文名称、别称、效果或触发条件" aria-label="搜索 Sister" ${touch ? '' : 'autofocus'}>
+    <input type="text" name="query" placeholder="搜索中日文名称、别称、效果或触发条件（空格分隔多词）" aria-label="搜索 Sister" ${touch ? '' : 'autofocus'}>
     <select name="attr" aria-label="属性">${renderSisterFilterOptions(attrs)}</select>
     <select name="race" aria-label="种族">${renderSisterFilterOptions(races)}</select>
     <select name="sisSpeed" aria-label="充能速度">${renderSisterFilterOptions(SISTER_SPEED_OPTIONS)}</select>
     <select name="sisTag" aria-label="效果分类">${renderSisterFilterOptions(SISTER_EFFECT_OPTIONS)}</select>
-    <div class="sis-pick-status"><span role="status" aria-live="polite"></span>
+    <div class="sis-pick-status"><span class="badge badge-blue" role="status" aria-live="polite"></span>
       <button class="btn btn-xs" type="reset">清除筛选</button>
     </div>
   </form>

@@ -16,12 +16,14 @@ if __package__:
     from .translate_skills import SISTER_FIELDS, check_translations, generate_translations
     from .web_rules import apply_web_rules
     from .balance_20261228 import apply_balance
+    from .new_cards_20270101 import add_new_year_cards, add_new_year_skills
 else:
     from data_io import DATA_DIR, REF_DIR, choose_workbook, indexed, nfc, project_metadata, read_json, require, same_keys, write_candidate
     from data_sources import PROFESSIONS, cost_key, load_caches, load_catalog, load_workbook_libraries, wiki_key
     from translate_skills import SISTER_FIELDS, check_translations, generate_translations
     from web_rules import apply_web_rules
     from balance_20261228 import apply_balance
+    from new_cards_20270101 import add_new_year_cards, add_new_year_skills
 
 
 def _strip_balanced_parens(text: str) -> str:
@@ -898,9 +900,11 @@ def parse_loop_effects(skill_label: str, text: str, is_sister: bool = False) -> 
 def build_records(workbook, data_dir=DATA_DIR, ref_dir=REF_DIR):
     cards_xl, skills_xl = load_workbook_libraries(workbook)
     cat_by_key, sister_raw = load_catalog(ref_dir, cards_xl, skills_xl)
-    names, panels, equipment, wiki_ua_by_key, costs, sources = load_caches(data_dir, cards_xl)
-    sources = {"excelBaseline": workbook.name, **sources}
     print(f"Workbook {workbook}: {len(cards_xl)} cards, {len(skills_xl)} skills")
+    # Validate the original workbook and its catalog before extending the Web roster.
+    new_year = add_new_year_cards(cards_xl, data_dir)
+    names, panels, equipment, wiki_ua_by_key, costs, sources = load_caches(data_dir, cards_xl)
+    sources = {"excelBaseline": workbook.name, **sources, "newCards20270101": new_year["source"]}
     bwiki_cards_zh, bwiki_sisters_zh = names["cards"], names["sisters"]
     cards = []
     for card_key, rdata in cards_xl.items():
@@ -1206,6 +1210,7 @@ def build_records(workbook, data_dir=DATA_DIR, ref_dir=REF_DIR):
             "loop": loop_meta,
         })
 
+    add_new_year_skills(new_year, card_index, skills, costs, parse_loop_effects)
     apply_web_rules(cards, skills, sisters)
     sources["balance"] = apply_balance(cards, skills, data_dir, parse_loop_effects)
     return {"sources": sources, "cards": cards, "skills": skills, "sisters": sisters}

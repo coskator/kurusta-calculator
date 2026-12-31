@@ -15,6 +15,7 @@ const DIST = path.join(WEB_DIR, 'dist');
 const MODULE_ORDER = [
   'engine/constants.js',
   'engine/enemyNotes.js',
+  'engine/inkZone.js',
   'engine/damageEngine.js',
   'engine/raidEngine.js',
   'engine/exLoopEngine.js',

@@ -1,7 +1,7 @@
 {
   "source": "https://wiki.biligame.com/lkl/",
   "counts": {
-    "cards": 305,
+    "cards": 307,
     "chars": 180,
     "sisters": 78
   },
@@ -1409,6 +1409,14 @@
       "nameZh": "希诺",
       "titleZh": "楚楚动人",
       "titleSource": "Web v3.3.1"
+    },
+    "パテル|死神の謹賀新年": {
+      "nameZh": "帕提尔",
+      "titleZh": "死神贺新年"
+    },
+    "煌嶺|女帝新春モード": {
+      "nameZh": "煌岭",
+      "titleZh": "女帝新春模式"
     }
   },
   "sisters": {

@@ -3,8 +3,8 @@
 
 export const APP_AUTHOR = '科斯卡特';
 export const APP_AUTHOR_HANDLE = 'Coskat';
-export const APP_VERSION = '3.3.3';
-export const DATA_DATE = '2026-12-28';
+export const APP_VERSION = '3.3.4';
+export const DATA_DATE = '2027-01-01';
 
 export const ATTRIBUTES = ['炎', '水', '雷', '光', '闇'];
 export const RACES = ['人間', '神族', '魔族'];
@@ -1224,6 +1224,26 @@ export const STAR_UNIQUE_ABILITIES = Object.freeze({
       ['初期固有槽+2', '焔界初始TL14~末(+6)'],
     ],
   },
+  'パテル|死神の謹賀新年': {
+    hasScaling: true,
+    initAwakeGauge: [0, 1, 2],
+    inkZoneInitFrontLine: [20, 18, 16],
+    labels: [
+      ['墨染从第 20 格开始'],
+      ['初期固有槽+1', '墨染从第 18 格开始'],
+      ['初期固有槽+2', '墨染从第 16 格开始'],
+    ],
+  },
+  '煌嶺|女帝新春モード': {
+    hasScaling: true,
+    initAwakeGauge: [0, 1, 2],
+    startRenki: [0, 10, 20],
+    labels: [
+      ['初始练气 0'],
+      ['初期固有槽+1', '初始练气 10'],
+      ['初期固有槽+2', '初始练气 20'],
+    ],
+  },
   'クロト《厄災》|最後の魔王': {
     hasScaling: false,
     subRace: '魔族',
@@ -1275,6 +1295,8 @@ export function resolveCardStarAbility(cardKey, tierKey = 'C3') {
     awakeCritPerStrikeDelta: pick(spec.awakeCritPerStrikeDelta, 0),
     starMarkInitSeals: pick(spec.starMarkInitSeals, 0),
     flameZoneInitFrontLine: spec.flameZoneInitFrontLine ? pick(spec.flameZoneInitFrontLine, 14) : null,
+    inkZoneInitFrontLine: pick(spec.inkZoneInitFrontLine, null),
+    startRenki: pick(spec.startRenki, null),
     stateDurationDeltas,
     skillEffectDeltas: (spec.skillEffectDeltas || []).map((d) => ({
       skills: d.skills,

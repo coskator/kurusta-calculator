@@ -1,5 +1,6 @@
 // Native Kurusta Total War (总力战) Shield & Score Calculation Engine (aligned with v2.1.5)
 import { ATTRIBUTES, RACES, RAID_SHIELDS, roundUp } from './constants.js';
+import { NEW_YEAR_KOUREI } from './damageEngine.js';
 
 /**
  * Check whether a skill database record is an executable Raid action (EX1/EX2 variants, not passive states or Sister skills).
@@ -149,7 +150,9 @@ function evaluateSingleRaidRowCut(dbIndex, slots, raidState, row) {
     } else {
       const sk = dbIndex.skillByKey.get(`${s.cardKey}|${act}`);
       const hits = sk.range.includes('全体') ? enemies : 1;
-      const skillCut = sk.rate > 0 ? hits * 10 : 0;
+      // 剣舞奥義 has a single hit at 練気 × 60%, with no flat rate in the database.
+      const renkiAttack = sk.cardKey === NEW_YEAR_KOUREI && sk.skill === 'EX2+' && sk.hits === 1;
+      const skillCut = sk.rate > 0 || renkiAttack ? hits * 10 : 0;
       perChar[ci] = (10 + skillCut) * mult;
       actionCount++;
     }

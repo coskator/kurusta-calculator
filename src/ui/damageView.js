@@ -1,6 +1,7 @@
 // Damage Calculation View (full v2.1.5 feature parity + accessory enchants + auto Sister formation buffs)
 import { getAvailableNormalEnchants, getOverEnchantsForProfession } from '../engine/constants.js';
-import { resolveStepExtraHitsEntry } from '../engine/damageEngine.js';
+import { NEW_YEAR_KOUREI, NEW_YEAR_PATER, resolveStepExtraHitsEntry } from '../engine/damageEngine.js';
+import { renderNewYearConditions } from './teamSkillView.js';
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
@@ -18,7 +19,57 @@ function fmtCompact(n) {
   return fmtNum(v);
 }
 
-function renderEnemyNotes(res, team) {
+function renderInkBreakdown(res, damage) {
+  if (!res.partyMeta.slots.some(s => s.validCard && s.cardKey === NEW_YEAR_PATER)) return '';
+  const rows = [];
+  const badge = (pe, fallback) => {
+    const bonus = pe.inkBonus || 0;
+    const pct = pe.stunPct ?? fallback;
+    const reason = pct === 100 ? '未眩晕'
+      : pe.inkStatus === 'unknown' ? '待填ノーツ'
+      : pe.inkStatus === 'outside' ? '区外'
+      : pe.inkStatus === 'assumed' ? '试算'
+      : pe.inkStatus === 'full' ? '全覆盖'
+      : pe.inkStatus === 'inside' ? '区内' : '未展开';
+    return `<div data-ink-enemy="${pe.enemy}" data-band="${bonus ? 'boosted' : 'base'}" data-ink-bonus="${bonus}">
+      <span>敌${pe.enemy} · ${reason}</span><b>+${bonus}%</b>
+    </div>`;
+  };
+  for (const c of res.charResults) {
+    if (!c.slot.validCard || !c.slot.acting || c.slot.isChargeAct || !c.targetEnemy) continue;
+    const hits = c.perEnemy.filter(pe => pe.hitMask || pe.enemy === c.targetEnemy);
+    rows.push(`<div class="ink-damage-line" data-ink-actor="${c.index}">
+      <span class="ink-actor-tag">${c.index + 1} · ${esc(c.slot.char)}</span>
+      <div class="dmg-note-rates">${hits.map(pe => badge(pe, c.stunPct)).join('')}</div>
+    </div>`);
+  }
+  if (res.unison.status === '可计算') {
+    rows.push(`<div class="ink-damage-line" data-ink-actor="unison"><span class="ink-actor-tag is-unison">合击</span>
+      <div class="dmg-note-rates">${res.unison.enemies.slice(0, res.enemyCountGlobal).map(pe => badge(pe, pe.stunPct)).join('')}</div>
+    </div>`);
+  }
+  const zoneLv = res.inkZone?.lv ?? 0;
+  return `<div class="dmg-note-result ink-damage">
+    <div class="ink-damage-bar">
+      <details id="ink-hit-details" class="ink-details">
+        <summary>
+          <span class="ink-summary-pill">墨染明细</span>
+          <span class="badge ${zoneLv > 0 ? 'badge-purple' : 'badge-muted'}" style="font-size:10.5px;padding:1px 7px">${zoneLv > 0 ? `墨染 LV${zoneLv}${zoneLv >= 100 ? ' · 全覆盖' : ''}` : '墨染未展开'}</span>
+        </summary>
+        <div class="ink-details-body">
+          ${rows.join('') || '<div class="dmg-note-tip">本步没有出手的角色。</div>'}
+          <div class="dmg-note-tip">墨染起点为 0 时整路覆盖，否则需满足ノーツ ≥ 本路起点。区内眩晕时按出手时的墨染 LV × 0.3% 加算。</div>
+        </div>
+      </details>
+      <label class="ink-assume" title="仅影响墨染，已填写的位置仍按实际值判定">
+        <input type="checkbox" data-dmg-global="inkAssumeInside" ${damage.inkAssumeInside === true ? 'checked' : ''}>
+        <span>未填ノーツ按区内试算</span>
+      </label>
+    </div>
+  </div>`;
+}
+
+function renderEnemyNotes(res, team, damage) {
   const count = res.enemyCountGlobal;
   const inputs = res.enemyNotes.slice(0, count).map((notes, i) => {
     const selected = i + 1 === res.targetGlobalNum;
@@ -29,28 +80,38 @@ function renderEnemyNotes(res, team) {
         aria-label="敌${i + 1} ノーツ${selected ? '（当前目标）' : ''}"${selected ? ' aria-current="true"' : ''}>
     </label>`;
   }).join('');
-  const results = res.charResults.filter((c) => c.slot.activeSkill?.notesRate && c.perEnemy.some((e) => e.hitMask));
+  const results = res.charResults.filter((c) => c.perEnemy.some((e) => e.hitMask && (c.slot.activeSkill?.notesRate || e.lilyStatus)));
   const showSasha = team.members.some((m) => m?.char === 'サーシャ' && m.face === '夏のお姉ちゃん♪');
+  const showMahamut = team.members.some((m) => m?.face === '降誕の聖夜竜');
+  const showRaphael = team.members.some((m) => m?.face === 'カリスマ藝術家');
   const breakdown = results.map((c) => {
     const hits = c.perEnemy.filter((e) => e.hitMask);
+    const lily = Boolean(hits[0]?.lilyStatus);
     return `<div class="dmg-note-result" data-dmg-note-slot="${c.index}">
-      <strong>${c.index + 1} 号位 · 泳装莎夏 EX2</strong>
-      <span>${c.enemyCount !== count ? `本槽覆盖 ${c.enemyCount} 敌 · ` : ''}目标敌${c.targetEnemy} · 命中 ${hits.length} 敌</span>
-      <div class="dmg-note-rates">${hits.map((e) => `<div data-dmg-note-enemy="${e.enemy - 1}" data-rate="${e.skillRate}" data-band="${e.notesBoosted ? 'boosted' : 'base'}">
+      <div class="dmg-note-res-head">
+        <span class="badge ${lily ? 'badge-purple' : 'badge-blue'}">${c.index + 1} 号位 · ${lily ? '拉斐尔 ' + esc(c.slot.activeSkill.skill) : '泳装莎夏 EX2'}</span>
+        <span class="dmg-note-meta">${c.enemyCount !== count ? `本槽覆盖 ${c.enemyCount} 敌 · ` : ''}目标敌${c.targetEnemy} · 命中 ${hits.length} 敌</span>
+      </div>
+      <div class="dmg-note-rates">${hits.map((e) => `<div data-dmg-note-enemy="${e.enemy - 1}" data-rate="${e.skillRate}" data-band="${e.notesBoosted || (lily && e.lilyStatus !== 'none') ? 'boosted' : 'base'}">
         <span>敌${e.enemy} · ${e.notes === '' ? '空' : esc(e.notes)}</span>
-        <b>${e.notesBoosted ? '强化' : '基础'} ${e.skillRate}%</b>
+        <b>${lily ? ({ flower: '花', bud: '蕾', none: '无' })[e.lilyStatus] : e.notesBoosted ? '强化' : '基础'} ${e.skillRate}%</b>
       </div>`).join('')}</div>
     </div>`;
   }).join('');
+  const tips = [];
+  if (showSasha) tips.push('<span class="dmg-note-tip-chip"><b>泳装莎夏 EX2</b>目标及左右2格逐敌判定：ノーツ 0～10 按 675%，其余 450%</span>');
+  if (showMahamut) tips.push('<span class="dmg-note-tip-chip"><b>マハムート帯電</b>施放时目标ノーツ ≥ 23 触发（强化版默认生效）</span>');
+  if (showRaphael) tips.push('<span class="dmg-note-tip-chip"><b>ラファエロ百合</b>逐敌判定：带蕾ノーツ ≥ 12 开花，EX2+ 仅对开花敌附弱点</span>');
   return `<section class="dmg-enemy-notes" aria-label="敌方ノーツ">
     <div class="dmg-notes-inputs">
-      <div><strong>敌方ノーツ</strong><span>留空表示未知，0 为有效值</span></div>
+      <div class="dmg-notes-title">
+        <strong>敌方ノーツ</strong>
+        <span class="dmg-notes-sub">留空未知 · 0有效</span>
+      </div>
       <div class="dmg-note-fields">${inputs}</div>
     </div>
-    ${showSasha ? '<p>泳装莎夏 EX2 对目标及左右各两格内的敌人分别判定。ノーツ为 0～10 时按 675%，其余按 450%。</p>' : ''}
-    <div id="dmg-note-breakdown">${breakdown}</div>
-    ${team.members.some((m) => ['降誕の聖夜竜', 'カリスマ藝術家'].includes(m?.face))
-      ? '<p>帯電（≥23）和百合の花（≥12）只看选中目标的ノーツ，强化版沿用原有判定。</p>' : ''}
+    <div id="dmg-note-breakdown">${renderInkBreakdown(res, damage)}${breakdown}</div>
+    ${tips.length ? `<div class="dmg-note-tips">${tips.join('')}</div>` : ''}
   </section>`;
 }
 
@@ -200,6 +261,7 @@ export function renderDamagePage(ctx) {
                 </div>`
               : ''
           }
+          ${s.cardKey === NEW_YEAR_KOUREI && s.activeSkill?.skill === 'EX2+' ? `<div class="field-row dmg-stat-row"><span>練気 × 60%</span><strong class="mono">${cr.skillTotalRate}%</strong></div>` : ''}
           <div class="field-row dmg-stat-row"><span class="text-muted">技能期望</span><strong class="mono text-gold">${fmtNum(cr.skillExp)}</strong></div>
           <div class="field-row dmg-stat-row"><span class="text-muted">最小～最大</span><span class="mono">${fmtCompact(cr.skillMin)}～${fmtCompact(cr.skillMax)}</span></div>
           <div class="field-row dmg-stat-row"><span class="text-muted">普攻期望</span><span class="mono text-green">${fmtNum(cr.normalExp)}</span></div>
@@ -329,7 +391,7 @@ export function renderDamagePage(ctx) {
               const cZh = c.slot?.char && dbIndex.getCharZh ? dbIndex.getCharZh(c.slot.char) : '';
               return `<tr>
                 <td title="${esc(c.slot.char || '空位')}${cZh && cZh !== c.slot.char ? `（${esc(cZh)}）` : ''}"><strong>${esc(c.slot.char || '空位')}</strong>${cZh && cZh !== c.slot.char ? ` <span class="zh-sub-inline">${esc(cZh)}</span>` : ''}</td>
-                <td class="mono text-right">${c.slot.activeSkill?.notesRate ? `目标敌${c.targetEnemy} · ` : ''}${c.skillTotalRate}% × ${c.skillHits} (${esc(c.skillRange)}${c.slot?._unknownRange ? (c.skillRange === 'ノーツ范围' ? ' ⚠️按目标估算(R3按范围)' : ' ⚠️按单体估算') : ''})</td>
+                <td class="mono text-right">${c.slot.activeSkill?.notesRate || c.perEnemy.some(e => e.lilyStatus) ? `目标敌${c.targetEnemy} · ` : ''}${c.skillTotalRate}% × ${c.skillHits} (${esc(c.skillRange)}${c.slot?._unknownRange ? (c.skillRange === 'ノーツ范围' ? ' ⚠️按目标估算(R3按范围)' : ' ⚠️按单体估算') : ''})</td>
                 <td class="mono text-right">${c.rushPct}%</td>
                 <td class="mono text-right">${c.critPct}%</td>
                 <td class="mono text-right">${c.elemPct}%</td>
@@ -356,7 +418,7 @@ export function renderDamagePage(ctx) {
     const stepOpts = tlSteps
       .map((st) => {
         const acts = (st.actions || []).map((a) => `${CIRCLED[a.slotIdx] || ''}${a.char}:${a.executed}`).join(' ');
-        const lbl = `#${st.step} (T${st.totalCt}CT) · ${acts || '无行动'}`;
+        const lbl = `#${st.step} (T${st.totalCt}CT) · ${st.targetEnemy ? '敌' + st.targetEnemy + ' · ' : ''}${acts || '无行动'}`;
         const sel = st.step === tlEv.evalStep ? 'selected' : '';
         if (sel) activeStepTitle = lbl;
         return `<option value="${st.step}" ${sel}>${esc(lbl)}</option>`;
@@ -455,7 +517,7 @@ export function renderDamagePage(ctx) {
         const activeRow = ss.step === tlEv.evalStep;
         return `<tr class="${activeRow ? 'is-loop-hit' : ''}" style="cursor:pointer" data-dmg-tl-jump="${ss.step}">
           <td class="mono text-center"><strong>#${ss.step}</strong> <span class="text-muted">T${ss.totalCt}</span></td>
-          <td style="font-size:11.5px">${esc(ss.actionsLabel)}</td>
+          <td style="font-size:11.5px">${ss.targetEnemy ? `<span class="badge badge-blue">敌${ss.targetEnemy}</span> ` : ''}${esc(ss.actionsLabel)}</td>
           <td class="mono text-center">${ss.rushAfter}</td>
           <td class="mono text-center">${ss.liveBuffCount}</td>
           <td class="mono text-right">${ss.peakAtkPct ? `${ss.peakAtkPct}%` : '-'}</td>
@@ -572,13 +634,16 @@ export function renderDamagePage(ctx) {
             ${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${res.enemyCountGlobal === n ? 'selected' : ''}>${n}</option>`).join('')}
           </select>
         </label>
-        <label>攻击目标:
+          <label>${isTlMode ? '默认目标' : '攻击目标'}
           <select class="sel-sm" data-dmg-global="target">
-            ${Array.from({ length: res.enemyCountGlobal }, (_, idx) => `敌${idx + 1}`).map((t) => `<option value="${t}" ${`敌${res.targetGlobalNum}` === t ? 'selected' : ''}>${t}</option>`).join('')}
+              ${Array.from({ length: res.enemyCountGlobal }, (_, idx) => `敌${idx + 1}`).map((t) => `<option value="${t}" ${`敌${isTlMode ? res.defaultTargetNum ?? res.targetGlobalNum : res.targetGlobalNum}` === t ? 'selected' : ''}>${t}</option>`).join('')}
           </select>
         </label>
+          ${isTlMode && tlEv?.targetOverride != null ? `<span class="badge badge-gold">第 ${tlEv.evalStep} 步指定敌${res.targetGlobalNum}</span>` : ''}
+          ${!isTlMode && dmg.syncedTarget && res.defaultTargetNum !== res.targetGlobalNum ? `<span class="badge badge-blue" title="已带入同步步的攻击目标。手动改选会更新 EX 轴的默认目标。">同步目标 · EX 轴默认敌${res.defaultTargetNum}</span>` : ''}
       </div>
-      ${renderEnemyNotes(res, team)}
+        ${renderEnemyNotes(res, team, dmg)}
+      ${renderNewYearConditions(res, state)}
     </div>
 
     <div id="dmg-results">

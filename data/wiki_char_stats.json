@@ -1,7 +1,7 @@
 {
-  "fetchedAt": "2026-12-28",
+  "fetchedAt": "2027-01-01",
   "source": "https://twinklestarknights.wikiru.jp/?%E3%83%86%E3%83%BC%E3%83%96%E3%83%AB/%E5%85%A8%E3%82%AD%E3%83%A3%E3%83%A9%E7%B7%8F%E5%90%88",
-  "count": 304,
+  "count": 306,
   "byNo": {
     "001001": {
       "no": "001001",
@@ -6082,6 +6082,46 @@
       "crit": 3.0,
       "releaseDate": "2026/12/28",
       "obtain": "ガチャ(恒常)"
+    },
+    "079003": {
+      "no": "079003",
+      "rarity": 3,
+      "wikiName": "死神の謹賀新年パテル",
+      "yomi": "パテル",
+      "attribute": "水",
+      "race": "神族",
+      "belong": "守護天使流星附属",
+      "type": "ATK",
+      "attackType": "打撃",
+      "hp": 1390,
+      "atk": 295,
+      "exInit": 30,
+      "exUp": 75,
+      "ctMin": 16,
+      "ctMax": 20,
+      "crit": 5,
+      "releaseDate": "2027/01/01",
+      "obtain": "ガチャ(限定)"
+    },
+    "115002": {
+      "no": "115002",
+      "rarity": 3,
+      "wikiName": "女帝新春モード煌嶺",
+      "yomi": "コウレイ",
+      "attribute": "水",
+      "race": "魔族",
+      "belong": "所属なし",
+      "type": "SUP",
+      "attackType": "斬撃",
+      "hp": 921,
+      "atk": 152,
+      "exInit": 30,
+      "exUp": 93,
+      "ctMin": 14,
+      "ctMax": 18,
+      "crit": 3,
+      "releaseDate": "2027/01/01",
+      "obtain": "ガチャ(限定)"
     }
   }
 }

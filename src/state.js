@@ -1,6 +1,6 @@
 // Application state, defaults (5 clean empty teams), persistence & backup import/export
 import { NORMAL_ENCHANT_BY_ID, OVER_ENCHANT_BY_ID, getDefaultEnchantsForProfession, getOverEnchantsForProfession } from './engine/constants.js';
-import { resolveEnemyTargets } from './engine/enemyNotes.js';
+import { parseEnemyTarget, resolveEnemyTargets } from './engine/enemyNotes.js';
 
 const STORAGE_KEY = 'kurusta_calc_v3_state';
 
@@ -329,6 +329,7 @@ export function createDefaultDamageState() {
     enemyCount: 5,
     target: '敌3',
     enemyNotes: ['', '', '', '', ''],
+    inkAssumeInside: false,
     autoSisterPassive: true,
     autoRaidMechCut: true,
     mechCutDefaultVersion: 2,
@@ -417,8 +418,30 @@ function normalizeDamageTargets(damage, source) {
   const { enemyCountGlobal, targetGlobalNum, enemyNotes } = resolveEnemyTargets(source || damage, { importing: true });
   damage.enemyCount = enemyCountGlobal;
   damage.target = `敌${targetGlobalNum}`;
+  const syncedTarget = parseEnemyTarget(source?.syncedTarget);
+  if (syncedTarget) damage.syncedTarget = `敌${syncedTarget}`;
+  else delete damage.syncedTarget;
   damage.enemyNotes = enemyNotes;
+  damage.inkAssumeInside = damage.inkAssumeInside === true;
   delete damage.targetNotes;
+}
+
+function normalizeTimelineOverrides(timeline) {
+  if (!isPlainObject(timeline.stepOverrides)) timeline.stepOverrides = {};
+  for (const [step, ovr] of Object.entries(timeline.stepOverrides)) {
+    if (!isPlainObject(ovr)) {
+      delete timeline.stepOverrides[step];
+      continue;
+    }
+    const target = parseEnemyTarget(ovr.target);
+    if (target) ovr.target = `敌${target}`;
+    else delete ovr.target;
+    if (isPlainObject(ovr.actions)) {
+      for (const [sk, sv] of Object.entries(ovr.actions)) {
+        if (sv === '待機') delete ovr.actions[sk];
+      }
+    }
+  }
 }
 
 function sanitizeTeamWorkspace(rawWs, rawSrcForCompat = null) {
@@ -504,17 +527,7 @@ function sanitizeTeamWorkspace(rawWs, rawSrcForCompat = null) {
   } else {
     ws.exLoop.timeline.defaultActions = ws.exLoop.timeline.defaultActions.map((a) => (a === '待機' ? '普攻' : a));
   }
-  if (!isPlainObject(ws.exLoop.timeline?.stepOverrides)) {
-    ws.exLoop.timeline.stepOverrides = {};
-  } else {
-    for (const ovr of Object.values(ws.exLoop.timeline.stepOverrides)) {
-      if (isPlainObject(ovr?.actions)) {
-        for (const [sk, sv] of Object.entries(ovr.actions)) {
-          if (sv === '待機') delete ovr.actions[sk];
-        }
-      }
-    }
-  }
+  normalizeTimelineOverrides(ws.exLoop.timeline);
   if (ws.exLoop.timeline) {
     const sm = ws.exLoop.timeline.steadySyncMeta;
     if (isPlainObject(sm) && Number(sm.coveredSteps) >= 5) {
@@ -673,6 +686,10 @@ export function createDefaultDamageSlot(index) {
     selfAtkBuff: 0,
     charge: '无',
     burstLv: 0,
+    inkLv: '',
+    inkFronts: null,
+    renki: '',
+    swordDance: false,
     manualExtraHits: '',
     extraHits: '',
     syncedExtraHits: '',
@@ -1040,15 +1057,7 @@ function sanitizeMergedState(def, merged, rawSrc = null) {
   if (Array.isArray(out.exLoop.timeline?.defaultActions)) {
     out.exLoop.timeline.defaultActions = out.exLoop.timeline.defaultActions.map((a) => (a === '待機' ? '普攻' : a));
   }
-  if (isPlainObject(out.exLoop.timeline?.stepOverrides)) {
-    for (const ovr of Object.values(out.exLoop.timeline.stepOverrides)) {
-      if (isPlainObject(ovr?.actions)) {
-        for (const [sk, sv] of Object.entries(ovr.actions)) {
-          if (sv === '待機') delete ovr.actions[sk];
-        }
-      }
-    }
-  }
+  normalizeTimelineOverrides(out.exLoop.timeline);
 
   // Migrate legacy exLoop.members EX equip fields into active team.members once when team lacks them
   const rawActiveTeam = Array.isArray(rawSrc?.teams) ? rawSrc.teams[out.activeTeamIndex] : null;
@@ -1636,6 +1645,12 @@ export function reorderTeamSlots(state, newOrder) {
   if (state.damage) {
     if (Array.isArray(state.damage.slots) && state.damage.slots.length >= 5) {
       state.damage.slots = permArr(state.damage.slots).map((sl, newIdx) => ({ ...sl, position: newIdx + 1 }));
+      for (const ds of state.damage.slots) {
+        delete ds.syncedInk;
+        if (Array.isArray(ds.syncedLily?.beforeSlots)) {
+          ds.syncedLily.beforeSlots = ds.syncedLily.beforeSlots.map((i) => oldToNew[i]);
+        }
+      }
     }
     if (state.damage.unison && state.damage.unison.leader != null) {
       const oldLeaderIdx = Math.max(0, Math.min(4, Math.floor(Number(state.damage.unison.leader) || 1) - 1));

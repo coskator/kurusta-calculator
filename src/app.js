@@ -12,8 +12,8 @@ import {
   resolveMemberEquipment,
   setGearPreset,
 } from './engine/constants.js';
-import { buildDbIndex, evaluateDamage, evaluateTimelineDamage } from './engine/damageEngine.js';
-import { normalizeEnemyNote } from './engine/enemyNotes.js';
+import { buildDbIndex, clampBattleLevel, evaluateDamage, evaluateTimelineDamage, inkLevel } from './engine/damageEngine.js';
+import { normalizeEnemyNote, parseEnemyTarget } from './engine/enemyNotes.js';
 import { buildSteadySyncPlan, buildSyncedSkillRecords, simulateTimeline } from './engine/exLoopEngine.js';
 import { applyBulkRaidLeader, getRowActingSlotIndices, normalizeShieldLen, resolveRaidRowLeaderSlot, resolveRaidTimelinePlan } from './engine/raidEngine.js';
 import {
@@ -99,6 +99,7 @@ export function bootApp(db) {
   let lastSyncDiffNotice = null;
   let lastSteadySyncUndo = null;
   let prevRenderedPage = null;
+  let inkPickerTeam = null;
   let mobileActiveTeamSlot = 0;
   let mobileExpandAllTeamSlots = false;
   const expandedTlSkillKeys = new Set();
@@ -174,6 +175,9 @@ export function bootApp(db) {
       dmg: {
         ec: st.damage?.enemyCount,
         tgt: st.damage?.target,
+        syncedTarget: st.damage?.syncedTarget,
+        overrides: st.exLoop?.timeline?.stepOverrides,
+        inkAssumeInside: st.damage?.inkAssumeInside,
         tn: st.damage?.enemyNotes,
         asp: st.damage?.autoSisterPassive,
         amc: st.damage?.autoRaidMechCut,
@@ -240,17 +244,18 @@ export function bootApp(db) {
     });
   }
 
-  function render(editingEnemyNote = false) {
+  function render(editingEnemyNote = false, { persist = true } = {}) {
     // A page, team or backup change invalidates any outstanding choice.
     pageSearch?.dispose();
     clearTimeout(liveNumTimer);
     liveNumTimer = null;
     closeSisterPicker();
     applyTheme();
-    persistState();
+    if (persist) persistState();
 
     // Preserve focused input id, cursor position, and scroll positions across lightweight full re-render
     const samePageRender = prevRenderedPage === state.activePage;
+    const keepInkDetails = samePageRender && state.activePage === 'damage' && rootEl.querySelector('#ink-hit-details')?.open;
     const savedWinX = samePageRender ? window.scrollX : 0;
     const savedWinY = samePageRender ? window.scrollY : 0;
     const savedScrolls = new Map();
@@ -281,6 +286,9 @@ export function bootApp(db) {
 
     const baseDamageEval = evaluateDamage(dbIndex, state);
     const activeTeamForTl = state.teams[state.activeTeamIndex] || state.teams[0];
+    if (state.activePage !== 'exloop' || (state.exLoop.subTab || 'timeline') !== 'timeline' || inkPickerTeam !== activeTeamForTl) {
+      inkPickerTeam = null;
+    }
     let timelineForDamage = null;
     let damageEval = baseDamageEval;
     if (state.damage.sourceMode === 'timeline') {
@@ -307,6 +315,7 @@ export function bootApp(db) {
       damageEval,
       baseDamageEval,
       timelineForDamage,
+      inkPickerOpen: inkPickerTeam !== null,
       expandedTlSkillKeys,
       syncDiffNotice: lastSyncDiffNotice,
       steadySyncUndo,
@@ -377,12 +386,15 @@ export function bootApp(db) {
         </div>`
       : '';
 
-    if (editingEnemyNote && samePageRender && state.activePage === 'damage') {
+    if (editingEnemyNote && samePageRender && ['damage', 'exloop'].includes(state.activePage)) {
       // Retain the active number field, its neighbours and all navigation controls.
       // Replacing the form on blur would swallow the next click or Tab.
       const fragment = document.createElement('template');
       fragment.innerHTML = pageHtml;
-      for (const selector of ['#dmg-note-breakdown', '#dmg-results']) {
+      const sections = state.activePage === 'exloop'
+        ? ['.ex-summary-band', '#tl-step-results']
+        : ['#dmg-note-breakdown', '#dmg-results'];
+      for (const selector of sections) {
         rootEl.querySelector(selector).replaceWith(fragment.content.querySelector(selector));
       }
     } else rootEl.innerHTML = `
@@ -416,6 +428,7 @@ export function bootApp(db) {
       </div>
     `;
 
+    if (keepInkDetails) rootEl.querySelector('#ink-hit-details')?.setAttribute('open', '');
     pageSearch = bindPageSearch(ctx);
     const restoreScrollPositions = () => {
       if (!samePageRender) return;
@@ -589,7 +602,7 @@ export function bootApp(db) {
   }
 
   function setEnemyNote(input) {
-    const i = Number(input.dataset.dmgEnemyNotes);
+    const i = Number(input.dataset.dmgEnemyNotes ?? input.dataset.tlEnemyNotes);
     const value = normalizeEnemyNote(input.value);
     if (state.damage.enemyNotes[i] === value) return;
     state.damage.enemyNotes[i] = value;
@@ -613,6 +626,22 @@ export function bootApp(db) {
     }
     const btn = ev.target.closest('button');
     if (!btn) return;
+
+    if (btn.id === 'btn-tl-ink-picker') {
+      inkPickerTeam = inkPickerTeam ? null : state.teams[state.activeTeamIndex];
+      // Only a pending numeric edit needs saving when toggling this view.
+      render(false, { persist: liveNumTimer !== null });
+      if (ev.detail === 0) rootEl.querySelector('#btn-tl-ink-picker')?.focus({ preventScroll: true });
+      return;
+    }
+    if (btn.dataset.tlInkLane != null && !btn.disabled) {
+      const step = Number(btn.closest('[data-tl-ink-fronts]').dataset.tlInkFronts);
+      const lane = parseEnemyTarget(btn.dataset.tlInkLane);
+      const pinned = parseEnemyTarget(state.exLoop.timeline.stepOverrides[step]?.target);
+      setStepTarget(step, pinned === lane ? null : lane);
+      if (ev.detail === 0) rootEl.querySelector(`[data-tl-ink-fronts="${step}"] [data-tl-ink-lane="${lane}"]`)?.focus({ preventScroll: true });
+      return;
+    }
 
     if (btn.dataset.sisterPicker) {
       pageSearch?.flush();
@@ -825,7 +854,6 @@ export function bootApp(db) {
     }
     if (btn.id === 'btn-jump-to-damage-ct') {
       state.damage.sourceMode = 'timeline';
-      state.damage.timelineEvalStep = '';
       state.activePage = 'damage';
       showToast('已按 EX 轴真实 CT 持续时间核算伤害与 Buff 覆盖');
       render();
@@ -1161,6 +1189,8 @@ export function bootApp(db) {
         synced.sisterLabels.length === 0 &&
         !hadPrevSynced &&
         !synced.notesRateOnly &&
+        !synced.inkOnly &&
+        !synced.targetOnly &&
         !hasSyncedExtraHits
       ) {
         showToast('当前评估步没有存活的 EX 技能 Buff、觉醒/星纹状态或手填追加攻击次数');
@@ -1169,6 +1199,7 @@ export function bootApp(db) {
       state.skillRecords = synced.records;
       if (synced.damageSnapshot) {
         const dsSnap = synced.damageSnapshot;
+        state.damage.syncedTarget = dsSnap.target;
         for (let si = 0; si < 5; si++) {
           const src = dsSnap.slots[si];
           const dst = state.damage.slots[si];
@@ -1183,6 +1214,18 @@ export function bootApp(db) {
           dst.syncedExtraHits = src.syncedExtraHits != null ? src.syncedExtraHits : '';
           dst.syncedExtraHitsMeta = src.syncedExtraHitsMeta ? { ...src.syncedExtraHitsMeta } : null;
           dst.charge = src.charge;
+          if (src.syncedLily) dst.syncedLily = src.syncedLily;
+          else delete dst.syncedLily;
+          delete dst.syncedInk;
+          if (src.inkLv != null) {
+            dst.inkLv = src.inkLv;
+            dst.inkFronts = src.inkFronts;
+            if (src.syncedInk) dst.syncedInk = src.syncedInk;
+          }
+          if (src.renki != null) {
+            dst.renki = src.renki;
+            dst.swordDance = src.swordDance;
+          }
         }
         state.damage.unison.leader = dsSnap.unisonLeader;
         state.damage.unison.rush = dsSnap.unisonRush;
@@ -1217,8 +1260,10 @@ export function bootApp(db) {
       if (synced.stateLabels.length > 0) parts.push(`${synced.stateLabels.length} 项状态(${synced.stateLabels.join('、')})`);
       if (synced.sisterLabels.length > 0) parts.push(`Sister主动(${synced.sisterLabels.join('、')})`);
       if (synced.notesRateOnly) parts.push('逐敌ノーツ伤害');
+      if (synced.inkOnly) parts.push('墨染快照');
+      if (synced.targetOnly) parts.push('本步攻击');
       if (parts.length === 0 && hasSyncedExtraHits) parts.push('当前步出手参数与追加攻击次数');
-      const stepTag = synced.evalStep > 0 ? `第 #${synced.evalStep} 步 (T=${synced.evalCt}CT) ` : '';
+      const stepTag = synced.evalStep > 0 ? `第 #${synced.evalStep} 步 (T=${synced.evalCt}CT) ${synced.damageSnapshot.target} ` : '';
       const skipNote = synced.expiredSkipped > 0 ? `，已过滤 ${synced.expiredSkipped} 项过期技能` : '';
       const truncNote = synced.truncated ? '（⚠️ 已达 30 条上限，超出部分未同步）' : '';
       const diffNote =
@@ -1492,6 +1537,21 @@ export function bootApp(db) {
   window.importKurustaBackup = applyImportedBackupText;
   window.nativeBackupResult = (ok, message) => showToast(message || (ok ? '备份已保存' : '操作已取消'));
 
+  function invalidateInkMoments() {
+    for (const ds of state.damage.slots) delete ds.syncedInk;
+  }
+
+  function setStepTarget(step, target) {
+    const overrides = state.exLoop.timeline.stepOverrides;
+    if (target) {
+      (overrides[step] ??= {}).target = `敌${target}`;
+    } else if (overrides[step]) {
+      delete overrides[step].target;
+      if (!Object.keys(overrides[step]).length) delete overrides[step];
+    }
+    render();
+  }
+
   // Unified Change Handler
   rootEl.addEventListener('change', (ev) => {
     const el = ev.target;
@@ -1683,6 +1743,10 @@ export function bootApp(db) {
     }
 
     // Timeline controls
+    if (el.dataset.tlTarget != null) {
+      setStepTarget(Number(el.dataset.tlTarget), parseEnemyTarget(el.value));
+      return;
+    }
     if (el.dataset.tl) {
       const f = el.dataset.tl;
       state.exLoop.timeline[f] = el.type === 'number' ? Number(el.value) || 10 : el.value;
@@ -1795,13 +1859,20 @@ export function bootApp(db) {
       render();
       return;
     }
-    if (el.dataset.dmgEnemyNotes != null) {
+    if (el.dataset.dmgEnemyNotes != null || el.dataset.tlEnemyNotes != null) {
       setEnemyNote(el);
-      el.value = state.damage.enemyNotes[Number(el.dataset.dmgEnemyNotes)];
+      el.value = state.damage.enemyNotes[Number(el.dataset.dmgEnemyNotes ?? el.dataset.tlEnemyNotes)];
       return;
     }
     if (el.dataset.dmgGlobal) {
       const f = el.dataset.dmgGlobal;
+      if (f === 'inkAssumeInside') {
+        state.damage.inkAssumeInside = el.checked;
+        render();
+        return;
+      }
+      if (f === 'enemyCount' || f === 'target') invalidateInkMoments();
+      if (f === 'target') delete state.damage.syncedTarget;
       if (f === 'enemyCount') {
         const nextEc = Math.max(1, Math.min(5, Math.floor(Number(el.value) || 5)));
         state.damage.enemyCount = nextEc;
@@ -1821,6 +1892,26 @@ export function bootApp(db) {
     if (el.dataset.dmgSlot != null) {
       const idx = Number(el.dataset.dmgSlot);
       const f = el.dataset.field;
+      if (['inkLv', 'inkFronts', 'acting', 'skill', 'enemyOverride', 'swordDance'].includes(f)) invalidateInkMoments();
+      if (['acting', 'skill'].includes(f)) delete state.damage.slots[idx].syncedLily;
+      if (f === 'inkLv' || f === 'renki' || f === 'swordDance' || f === 'inkFronts') {
+        const dst = state.damage.slots[idx];
+        if (f === 'swordDance') dst.swordDance = el.checked;
+        else if (f === 'inkFronts') {
+          const raw = el.value.normalize('NFKC').trim();
+          const fronts = raw.split(/[\s,、/]+/).map(Number);
+          if (!raw) dst.inkFronts = null;
+          else if (fronts.length === 5 && fronts.every((n) => Number.isInteger(n) && n >= 0 && n <= 20)) {
+            dst.inkFronts = fronts;
+            dst.inkLv = inkLevel(fronts);
+          } else showToast('请输入五个 0～20 的整数，用空格或逗号隔开');
+        } else {
+          dst[f] = el.value === '' ? '' : clampBattleLevel(el.value);
+          if (f === 'inkLv') dst.inkFronts = null;
+        }
+        render();
+        return;
+      }
       if (f === 'extraHits') {
         const raw = String(el.value ?? '').trim();
         const isTl = state.damage.sourceMode === 'timeline';
@@ -2081,6 +2172,10 @@ export function bootApp(db) {
       mobileActiveTeamSlot = i;
       const f = el.dataset.field;
       const m = state.teams[state.activeTeamIndex].members[i];
+      if (f === 'char' || f === 'face') {
+        invalidateInkMoments();
+        delete state.damage.slots[i].syncedLily;
+      }
       if (f === 'char') {
         m.char = el.value;
         const faces = (dbIndex.cardsByName.get(m.char) || []).filter((c) => !c.isSister);
@@ -2116,6 +2211,7 @@ export function bootApp(db) {
           state.damage.slots[i].syncedExtraHits = '';
           state.damage.slots[i].syncedExtraHitsMeta = null;
           state.damage.slots[i].stepExtraHits = {};
+          Object.assign(state.damage.slots[i], { inkLv: '', inkFronts: null, renki: '', swordDance: false });
           reconcileLegacyExtraHitsNotice(state);
         }
         if (state.exLoop?.members?.[i]) {
@@ -2155,6 +2251,7 @@ export function bootApp(db) {
           state.damage.slots[i].syncedExtraHits = '';
           state.damage.slots[i].syncedExtraHitsMeta = null;
           state.damage.slots[i].stepExtraHits = {};
+          Object.assign(state.damage.slots[i], { inkLv: '', inkFronts: null, renki: '', swordDance: false });
           reconcileLegacyExtraHitsNotice(state);
         }
         if (state.exLoop?.members?.[i]) {
@@ -2297,6 +2394,7 @@ export function bootApp(db) {
       if (f === 'round' && ['r1', 'r2', 'r3'].includes(val)) {
         state.score.round = val;
       } else if (f === 'enemies') {
+        invalidateInkMoments();
         const nextEc = Math.max(1, Math.min(5, Math.floor(Number(val) || 5)));
         state.raid.enemies = nextEc;
         state.damage.enemyCount = nextEc;
@@ -2392,7 +2490,7 @@ export function bootApp(db) {
   // Live numeric controls. Search inputs are bound separately to preserve native IME state.
   rootEl.addEventListener('input', (ev) => {
     const el = ev.target;
-    if (el.dataset.dmgEnemyNotes != null) {
+    if (el.dataset.dmgEnemyNotes != null || el.dataset.tlEnemyNotes != null) {
       setEnemyNote(el);
       return;
     }

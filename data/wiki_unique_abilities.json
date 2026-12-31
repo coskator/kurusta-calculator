@@ -1,9 +1,9 @@
 {
-  "fetchedAt": "2026-12-28",
+  "fetchedAt": "2027-01-01",
   "source": "https://twinklestarknights.wikiru.jp/",
-  "totalCards": 305,
-  "okCount": 305,
-  "withUniqueAbilityCount": 39,
+  "totalCards": 307,
+  "okCount": 307,
+  "withUniqueAbilityCount": 41,
   "failedKeys": [],
   "byKey": {
     "フィオナ|流星の姫君": {
@@ -4730,6 +4730,44 @@
       "href": "./?%EF%BC%BB%E6%A5%9A%E3%80%85%E3%81%A8%E3%81%97%E3%81%A6%E8%89%B6%E3%82%84%E3%81%8B%EF%BC%BD%E3%82%B7%E3%83%8E",
       "pageTitle": "【クルスタ】［楚々として艶やか］シノ - ティンクルスターナイツ（クルスタ）攻略Wiki",
       "uniqueAbilities": []
+    },
+    "パテル|死神の謹賀新年": {
+      "ok": true,
+      "key": "パテル|死神の謹賀新年",
+      "no": "079003",
+      "wikiNo": "079003",
+      "href": "./?%EF%BC%BB%E6%AD%BB%E7%A5%9E%E3%81%AE%E8%AC%B9%E8%B3%80%E6%96%B0%E5%B9%B4%EF%BC%BD%E3%83%91%E3%83%86%E3%83%AB",
+      "pageTitle": "【クルスタ】［死神の謹賀新年］パテル - ティンクルスターナイツ（クルスタ）攻略Wiki",
+      "uniqueAbilities": [
+        {
+          "star": "★4",
+          "text": "バトル開始時の墨染の展開範囲をタイムライン2前方に拡張/\n初期固有ゲージ+1"
+        },
+        {
+          "star": "★5",
+          "text": "バトル開始時の墨染の展開範囲をタイムライン4前方に拡張/\n初期固有ゲージ+2"
+        }
+      ],
+      "mentionsUnique": true
+    },
+    "煌嶺|女帝新春モード": {
+      "ok": true,
+      "key": "煌嶺|女帝新春モード",
+      "no": "146002",
+      "wikiNo": "115002",
+      "href": "./?%EF%BC%BB%E5%A5%B3%E5%B8%9D%E6%96%B0%E6%98%A5%E3%83%A2%E3%83%BC%E3%83%89%EF%BC%BD%E7%85%8C%E5%B6%BA",
+      "pageTitle": "【クルスタ】［女帝新春モード］煌嶺 - ティンクルスターナイツ（クルスタ）攻略Wiki",
+      "uniqueAbilities": [
+        {
+          "star": "★4",
+          "text": "練気の初期値+10/\n初期固有ゲージ+1"
+        },
+        {
+          "star": "★5",
+          "text": "練気の初期値+20/\n初期固有ゲージ+2"
+        }
+      ],
+      "mentionsUnique": true
     }
   }
 }

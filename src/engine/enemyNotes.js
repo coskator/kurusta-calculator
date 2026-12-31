@@ -6,12 +6,22 @@ export function normalizeEnemyNote(raw) {
   return Number.isFinite(n) && n >= 0 ? n : '';
 }
 
-export function resolveEnemyTargets(damage, { importing = false } = {}) {
+// A step may pin a lane even if it is currently hidden. Never replace the
+// persisted choice with the clamped value used for this simulation.
+export function parseEnemyTarget(raw) {
+  if (typeof raw !== 'number' && typeof raw !== 'string') return null;
+  const match = /^(?:敌)?([1-5])$/.exec(String(raw).trim());
+  return match ? Number(match[1]) : null;
+}
+
+export function resolveEnemyTargets(damage, { importing = false, override = null } = {}) {
   const enemyCountGlobal = Math.max(1, Math.min(5, Math.floor(Number(damage?.enemyCount) || 5)));
   const match = /^敌(\d+)$/.exec(String(damage?.target || '敌3'));
   const rawTarget = match ? Number(match[1]) : 1;
-  const targetGlobalNum = Math.max(1, Math.min(enemyCountGlobal, rawTarget));
-  const targetClampedFrom = rawTarget > enemyCountGlobal ? rawTarget : null;
+  const defaultTargetNum = Math.max(1, Math.min(enemyCountGlobal, rawTarget));
+  const selected = parseEnemyTarget(override) ?? rawTarget;
+  const targetGlobalNum = Math.max(1, Math.min(enemyCountGlobal, selected));
+  const targetClampedFrom = selected > enemyCountGlobal ? selected : null;
   const values = Array.isArray(damage?.enemyNotes) ? damage.enemyNotes : null;
   const enemyNotes = Array.from({ length: 5 }, (_, i) => normalizeEnemyNote(values?.[i]));
 
@@ -20,8 +30,8 @@ export function resolveEnemyTargets(damage, { importing = false } = {}) {
   if (!values || (!importing && values.every((v) => v === ''))) {
     if (match && rawTarget >= 1 && rawTarget <= 5) {
       // Old saves clamped the target before applying their sole value.
-      enemyNotes[targetGlobalNum - 1] = normalizeEnemyNote(damage?.targetNotes);
+      enemyNotes[defaultTargetNum - 1] = normalizeEnemyNote(damage?.targetNotes);
     }
   }
-  return { enemyCountGlobal, targetGlobalNum, targetClampedFrom, enemyNotes, targetNotes: enemyNotes[targetGlobalNum - 1] };
+  return { enemyCountGlobal, defaultTargetNum, targetGlobalNum, targetClampedFrom, enemyNotes, targetNotes: enemyNotes[targetGlobalNum - 1] };
 }

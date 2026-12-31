@@ -2,6 +2,7 @@
 // Single-screen workflow: compact 5-slot + Sister control strip -> live summary & EX curve -> step-by-step interactive axis
 import { analyzeSteadyLoop, buildLoopMembers, getSisterCounterSpec, isAbyssMember, simulateTimeline } from '../engine/exLoopEngine.js';
 import { resolveRaidTimelinePlan } from '../engine/raidEngine.js';
+import { resolveEnemyTargets } from '../engine/enemyNotes.js';
 import { renderSisterPickerButton } from './sisterPicker.js';
 import { ATTRIBUTES, EX_GAUGE_MAX, GROWTH_TIER_KEYS, RACES, formatSisterBaseAtkBadge } from '../engine/constants.js';
 import { renderAbyssSettings } from './gearView.js';
@@ -214,6 +215,78 @@ function renderCompactExChart(steps, initEx) {
   </svg>`;
 }
 
+function renderAxisNotes({ enemyCountGlobal, defaultTargetNum, enemyNotes }) {
+  const fields = enemyNotes.slice(0, enemyCountGlobal).map((note, i) =>
+    `<label class="tl-note-input${i + 1 === defaultTargetNum ? ' is-target' : ''}"><span>敌${i + 1}</span>
+      <input class="num-xs" id="tl-note-${i}" data-tl-enemy-notes="${i}" type="number" inputmode="decimal" min="0" step="any"
+        aria-label="敌${i + 1} ノーツ" value="${esc(note)}" placeholder="—"></label>`
+  ).join('');
+  return `<div class="toolbar tl-enemy-inputs">
+    <label class="tl-target-sel" title="未单独指定的步骤跟随此目标"><span>全局目标</span>
+      <select class="sel-sm" data-dmg-global="target">${enemyNotes.slice(0, enemyCountGlobal).map((_, i) =>
+        `<option value="敌${i + 1}" ${i + 1 === defaultTargetNum ? 'selected' : ''}>敌${i + 1}</option>`).join('')}</select>
+    </label>
+    <span class="tl-bar-sep" aria-hidden="true"></span>
+    <span class="tl-notes-lbl" title="与伤害页共用，留空表示位置未知">ノーツ</span>
+    <div class="tl-note-list">${fields}</div>
+  </div>`;
+}
+
+function renderInkPickerControl(timeline, evalStep, open) {
+  const step = timeline.steps.find(st => st.step === Number(evalStep)) || timeline.steps.at(-1);
+  const zone = step?.awakeSnapshot?.inkZone;
+  const summary = zone ? `墨染 LV${zone.lv}${zone.lv === 100 ? ' · 全覆盖' : ''}` : '墨染未展开';
+  const help = '开启后按敌号选敌，数字是步末起点，圆点表示整路覆盖。再点本步已指定的敌人可恢复跟随全局。';
+  return `<div class="tl-ink-tools">
+    <button type="button" id="btn-tl-ink-picker" class="btn btn-xs${open ? ' btn-primary' : ''}"
+      aria-pressed="${open}" aria-controls="tl-step-results" title="${help}">${open ? '收起选敌' : '墨染选敌'}</button>
+    ${step ? `<span class="tl-ink-status-pill${zone ? ' is-active' : ''}" title="评估步结束时的墨染范围">#${step.step} 步末 · ${summary}</span>` : ''}
+  </div>`;
+}
+
+function renderAxisTarget(st, enemies, pickerOpen) {
+  const { defaultTargetNum, enemyCountGlobal } = enemies;
+  const target = st.targetEnemy;
+  const pinned = st.targetOverride != null;
+  const clamped = pinned && st.targetOverride !== target;
+  const ink = st.awakeSnapshot?.inkZone;
+  const inkTip = ink ? ` · 步末墨染 LV${ink.lv}，余 ${ink.remainingCt}CT，敌1～5起点 ${ink.fronts.join(' / ')}` : '';
+  const hint = clamped ? `原选敌${st.targetOverride}，当前按敌${target}，恢复敌人数后还原`
+    : `${pinned ? '本步指定' : '跟随全局'}敌${target}，各槽敌人数覆盖仍生效`;
+
+  if (pickerOpen) {
+    // The five lanes replace the ordinary picker. Even an expired zone must
+    // allow the next target to be chosen before the zone returns.
+    return `<div class="tl-ink-fronts" data-tl-ink-fronts="${st.step}" data-effective-target="${target}" title="${hint}${inkTip}">
+      ${[1, 2, 3, 4, 5].map(enemy => {
+        const front = ink?.fronts[enemy - 1];
+        const covered = front === 0;
+        const selected = enemy === target;
+        const disabled = enemy > enemyCountGlobal;
+        const stateText = covered ? '整路覆盖' : front == null ? '墨染未展开' : `步末起点 ${front}`;
+        const action = disabled ? '当前不在场' : st.targetOverride === enemy ? '再点恢复跟随全局' : '点击选敌';
+        const title = `敌${enemy} · ${stateText} · ${action}${inkTip}`;
+        return `<button type="button" data-tl-ink-lane="${enemy}" ${disabled ? 'disabled' : ''}
+          class="tl-lane${covered ? ' is-covered' : ''}${selected && pinned ? ' is-pinned' : ''}"
+          data-front="${front ?? ''}" title="${title}" aria-label="第${st.step}步，${title}"
+          aria-pressed="${selected}">${covered ? '' : front ?? '–'}</button>`;
+      }).join('')}
+    </div>`;
+  }
+
+  const options = Array.from({ length: enemyCountGlobal }, (_, i) => {
+    const chosen = pinned && target === i + 1;
+    return `<option value="敌${i + 1}" ${chosen ? 'selected' : ''}>敌${i + 1}${chosen && clamped ? '*' : ''}</option>`;
+  }).join('');
+  return `<label class="tl-pick${pinned ? ' is-pinned' : ''}${clamped ? ' is-clamped' : ''}">
+    <span aria-hidden="true">敌${target}${clamped ? '*' : ''}</span>
+    <select class="tl-step-target" id="tl-target-${st.step}" data-tl-target="${st.step}"
+      data-effective-target="${target}" aria-label="第 ${st.step} 步攻击目标" title="${hint}${inkTip}">
+      <option value="" ${pinned ? '' : 'selected'}>跟随全局·敌${defaultTargetNum}</option>${options}
+    </select>
+  </label>`;
+}
+
 export function renderExLoopPage(ctx) {
   const { dbIndex, state, damageEval, baseDamageEval, timelineForDamage, steadySyncUndo } = ctx;
   const evalBase = baseDamageEval || damageEval;
@@ -351,7 +424,9 @@ export function renderExLoopPage(ctx) {
       const counterRow = m.counterSpec
         ? (() => {
             const cs = m.counterSpec;
-            const autoVal = maxInitCounters && cs.autoMaxOnWarmup !== false ? cs.max : cs.defaultOff ?? 0;
+            const entering = m.startAwake || (m.uniqueState && m.initAwakeGauge >= m.uniqueState.maxGauge);
+            const enterGain = entering ? (cs.kind === 'renki' ? 30 : cs.kind === 'ink_lv' ? 20 : 0) : 0;
+            const autoVal = maxInitCounters && cs.autoMaxOnWarmup !== false ? cs.max : Math.min(cs.max, (cs.defaultOff ?? 0) + enterGain);
             const manualVal = m.initCounter != null ? Math.max(0, Math.min(cs.max, m.initCounter)) : '';
             return `<div class="ex-mcard-row" style="font-size:11px;justify-content:space-between;gap:4px">
             <span style="color:var(--accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0" title="${esc(cs.tip)}">🔢 ${esc(cs.label)}</span>
@@ -423,6 +498,8 @@ export function renderExLoopPage(ctx) {
         ${sisBadges}
         ${awakeRow}
         ${counterRow}
+        ${m.counterSpec?.kind === 'ink_lv' ? `<div class="ex-mcard-note is-ink" title="按本步目标扩张墨染。LV90 吸收按敌方可吸满 100 EX 估算。">按本步目标扩张墨染 · LV90 按敌方可吸满 100 EX 估算</div>` : ''}
+        ${m.counterSpec?.kind === 'renki' ? '<div class="ex-mcard-note is-renki" title="领队合击蓄槽 · 剣舞入场 +30，EX2+ 耗 1 槽。手填为入场后練気。">领队合击蓄槽 · 剣舞入场 +30，EX2+ 耗 1 槽</div>' : ''}
         ${bonusCounterRowHtml}
         <div class="ex-mcard-row ex-mcard-act-row">
           <select class="sel-sm" style="padding:3px 18px 3px 6px;font-size:11.5px;background-position:right 5px center;background-size:10px 10px" data-tl-defact="${i}" title="默认施放动作（同步排轴）">${actOpts}</select>
@@ -599,6 +676,9 @@ export function renderExLoopPage(ctx) {
 
   if (subTab === 'timeline') {
     const sum = timeline.summary;
+    const enemies = resolveEnemyTargets(state.damage);
+    const hasInk = members.some((m) => m.valid && m.counterSpec?.kind === 'ink_lv');
+    const inkPickerOpen = hasInk && ctx.inkPickerOpen === true;
     const raidPlan = state.raid?.linkExLoop && evalBase?.partyMeta ? resolveRaidTimelinePlan(dbIndex, evalBase, timeline, state.raid) : null;
     const raidStepMarkers = raidPlan?.stepMarkers || null;
     const stepRows = timeline.steps
@@ -852,6 +932,7 @@ export function renderExLoopPage(ctx) {
                   ${chargeBadgeHtml}${badgeHtml}${stunToggleHtml}${retCtInpHtml}
                 </div>
                 ${subHtml}
+                ${a.targetEnemy && a.targetEnemy !== st.targetEnemy ? `<div class="ex-cell-sub">本槽敌${a.targetEnemy}</div>` : ''}
               </td>`;
             }
 
@@ -962,6 +1043,11 @@ export function renderExLoopPage(ctx) {
         const awakeEvList = st.awakeEvents || [];
         const shortWarn = (st.warnings || []).filter((w) => !w.includes('溢出'));
         const statusTags = [];
+        if (st.extraStates?.renki != null) {
+          const before = st.actions.find((a) => a.renkiAtCast != null)?.renkiAtCast;
+          const after = st.extraStates.renki;
+          statusTags.push(`<span class="badge badge-gold" title="施放前 → 步末練気。EX2+ 按施放前練気 × 60%">気${before != null && before !== after ? before + '→' : ''}${after}</span>`);
+        }
         if (st.starMark) statusTags.push(`<span class="badge badge-gold" style="font-size:10px;padding:0 4px" title="元素の星紋 LV${st.starMark.lv}（刻印${st.starMark.seals}/5，余${st.starMark.remainingCt}CT）${st.starMark.lv >= 4 ? ' · 已解锁ルヴィネ EX2/2+ 吸EX' : ' · 需LV4解锁吸EX'}">⭐LV${st.starMark.lv}</span>`);
         if ((tl.fohActive === false || (st.partyHpPctAfter != null && st.partyHpPctAfter < 300)) && st.partyHpPctAfter != null) {
           const hp = st.partyHpPctAfter;
@@ -1075,11 +1161,15 @@ export function renderExLoopPage(ctx) {
 
         const stepCellTip = `累计 T=${st.totalCt}CT，距上步 +${st.dt}CT${st.step > 1 && st.dt === 1 && !st.isUnisonWaitStep ? '（左侧绿纵条 = 1CT 连动）' : ''}${raidMark ? `\n${raidMark.title}` : ''}`;
         return `<tr class="${rowCls}">
-          <td class="mono text-center ex-cell-step" style="white-space:nowrap;font-size:11.5px" title="${esc(stepCellTip)}">
-            <div><strong>#${st.step}</strong> <span class="text-muted">T${st.totalCt}</span></div>
-            ${raidMark ? `<div class="ex-raid-tag is-${raidMark.tagClass}">${esc(raidMark.shortTag)}</div>` : ''}
+          <td class="mono text-center ex-cell-step" title="${esc(stepCellTip)}">
+            <div class="tl-step-line">
+              <div><strong>#${st.step}</strong> <span class="text-muted">T${st.totalCt}</span>
+                ${raidMark ? `<div><span class="ex-raid-tag is-${raidMark.tagClass}">${esc(raidMark.shortTag)}</span></div>` : ''}
+              </div>
+              ${renderAxisTarget(st, enemies, inkPickerOpen)}
+            </div>
           </td>
-          <td class="text-center" style="white-space:nowrap">
+          <td class="text-center tl-leader" style="white-space:nowrap">
             ${
               st.isUnisonWaitStep
                 ? `<span class="badge badge-cyan" style="font-size:10px;padding:1px 5px" title="本步执行 Unison 合流等待，全组留在 0CT 等待后方队友合流">🤝合流</span>`
@@ -1237,7 +1327,7 @@ export function renderExLoopPage(ctx) {
                 : ''
             }
           </div>
-          <div class="toolbar" style="gap:6px">
+          <div class="toolbar tl-axis-tools" style="gap:6px">
             <button class="btn btn-xs ${showDetails ? 'btn-primary' : ''}" id="btn-toggle-step-details" title="开启后显示每步扣费、拉条落点与完整事件日志；关闭为极简 Excel 填表模式">📋 ${showDetails ? '隐藏明细' : '显示明细'}</button>
             <button class="btn btn-xs ${showStepCt ? 'btn-primary' : ''}" id="btn-toggle-step-ct" title="开启后可在每步行动格直接改返回CT，并在等待格与顶栏显示拉回1CT概率；关闭时恢复清爽界面并暂停手改CT（保留已填数据）">🎲 ${showStepCt ? '关闭单步CT' : '单步CT/概率'}</button>
             <button class="btn btn-xs" id="btn-clear-tl-overrides">清除覆写</button>
@@ -1245,6 +1335,14 @@ export function renderExLoopPage(ctx) {
             <button class="btn btn-xs btn-primary" id="btn-jump-to-raid" title="将本排轴最后一动对齐总力战削盾的「盾后 1CT」并立即查看削盾结果">🛡️ 同步看削盾</button>
             <button class="btn btn-xs btn-gold" id="btn-sync-tl-to-skills" title="同步 EX 技能次数 + 元素の星紋/各类觉醒状态 Buff + 已触发 Sister 主动技到技能表">✨ 同步到技能表</button>
           </div>
+        </div>
+        <div class="tl-target-bar">
+          <label class="tl-eval-step-lbl"><span>评估步</span><select class="sel-sm" id="sel-dmg-tl-step" aria-label="算伤与同步步数">
+            <option value="">末步</option>
+            ${timeline.steps.map((s) => `<option value="${s.step}" ${Number(state.damage.timelineEvalStep) === s.step ? 'selected' : ''}>#${s.step} · 敌${s.targetEnemy}</option>`).join('')}
+          </select></label>
+          <span class="tl-bar-sep" aria-hidden="true"></span>
+          ${renderAxisNotes(enemies)}
         </div>
 
         ${(() => {
@@ -1300,15 +1398,20 @@ export function renderExLoopPage(ctx) {
               <span class="ex-leg-item" title="该步执行 Unison 指令留在 0CT 等待后方队友合流"><i class="ex-leg-bar is-cyan"></i>青纵条 = Unison合流</span>
               <span class="ex-leg-item" title="从该步起检测到 1CT 稳态循环闭环"><i class="ex-leg-swatch is-loop"></i>绿底行 = 1CT闭环</span>
             </div>
+            ${hasInk ? renderInkPickerControl(timeline, state.damage.timelineEvalStep, inkPickerOpen) : ''}
             ${raidSummaryHtml}
           </div>`;
         })()}
 
-        <div class="table-wrap" data-scroll-preserve="ex-sheet-wrap" style="max-height:68vh;overflow-y:auto">
-          <table class="ex-sheet ${showDetails ? 'with-details' : ''}">
+        <div id="tl-step-results" class="table-wrap" data-scroll-preserve="ex-sheet-wrap" style="max-height:68vh;overflow-y:auto">
+          <table class="ex-sheet ${showDetails ? 'with-details' : ''}${inkPickerOpen ? ' is-picking-ink' : ''}">
             <thead>
               <tr>
-                <th style="width:78px">步 / CT</th>
+                <th class="tl-step-heading">
+                  <div class="tl-step-labels"><span>步 / CT</span>
+                    ${inkPickerOpen ? `<div class="tl-lane-labels">${[1, 2, 3, 4, 5].map(n => `<span>敌${n}</span>`).join('')}</div>` : '<span>目标</span>'}
+                  </div>
+                </th>
                 <th style="width:76px">领队</th>
                 ${charHeadersHtml}
                 <th style="width:82px" title="悬停或点击任意 EX 格可查看完整逐项计算过程；金色 +100 为星力結晶 EX 缓冲值">EX</th>
@@ -1320,7 +1423,7 @@ export function renderExLoopPage(ctx) {
           </table>
         </div>
         <div class="text-muted" style="font-size:11px;margin-top:6px">
-          💡 <strong>快速改站位</strong>：直接<strong>拖拽角色表头列</strong>或点表头 <strong>◀ / ▶</strong>，即可一键调整 1~5 号位（自动无损同步装备、附魔、排轴动作、领队与削盾）；悬停任意格可查看选技EX/普攻/扣费明细。
+          ${inkPickerOpen ? '数字为步末起点，圆点表示整路覆盖。点击选敌，再点已指定的敌人恢复跟随全局。' : `💡 <strong>快速改站位</strong>：直接<strong>拖拽角色表头列</strong>或点表头 <strong>◀ / ▶</strong>，即可一键调整 1~5 号位（自动无损同步装备、附魔、排轴动作、领队与削盾）；悬停任意格可查看选技EX/普攻/扣费明细。`}
         </div>
       </div>
     `;

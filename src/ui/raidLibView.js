@@ -1,7 +1,7 @@
 // Raid Shield View + Raid Score View + Card/Skill/Sister Library & Help/Backup/Changelog View
 import { ACC_ATTR_COUNT_CARDS, APP_AUTHOR, APP_AUTHOR_HANDLE, APP_VERSION, ATTACK_TYPES, ATTRIBUTES, BELONGINGS, DATA_DATE, GROWTH_TIER_KEYS, PROFESSIONS, RACES, formatAccessoryStatTags, getEffectiveStar, getStarAbilitySpec, resolveCardStarAbility, resolveCardTierStats } from '../engine/constants.js';
 import { CHANGELOG_ENTRIES, CHANGELOG_KINDS } from '../changelog.js';
-import { parseSubAttrGrants, resolveSkillHealSpec } from '../engine/damageEngine.js';
+import { NEW_YEAR_KOUREI, NEW_YEAR_PATER, parseSubAttrGrants, resolveSkillHealSpec } from '../engine/damageEngine.js';
 import { evaluateRaid, evaluateRaidScore, getExecutableRaidActionsForCard, getRowActingSlotIndices, isRaidSlotAdvantage, normalizeShieldLen, resolveRaidRowLeaderSlot, resolveRaidTimelinePlan } from '../engine/raidEngine.js';
 import { simulateTimeline } from '../engine/exLoopEngine.js';
 import { buildSisterCandidates, filterSisterCandidates, SISTER_EFFECT_OPTIONS, SISTER_SPEED_OPTIONS } from './sisterFilters.js';
@@ -820,14 +820,19 @@ export function renderLibraryPage(ctx) {
     const getSkillLoopFlags = (s) => {
       const lp = s?.loop || {};
       const hasArr = (v) => Array.isArray(v) && v.length > 0;
+      // The timeline resolves these at cast time, outside the unconditional loop arrays.
+      const inkDrain = s.cardKey === NEW_YEAR_PATER && s.skill.startsWith('EX2');
+      const renkiDiscount = s.cardKey === NEW_YEAR_KOUREI && s.skill.startsWith('EX2');
+      const onStunReturn = s.cardKey === NEW_YEAR_PATER && s.skill === 'EX1';
       return {
+        inkDrain, renkiDiscount, onStunReturn,
         notes: hasArr(lp.notesAdvance),
         ct: hasArr(lp.ctMods),
         exUp: hasArr(lp.exUp),
-        exGain: hasArr(lp.exGain),
-        exReduce: hasArr(lp.exCostReduce) || hasArr(lp.selfExReduce),
+        exGain: inkDrain || hasArr(lp.exGain),
+        exReduce: renkiDiscount || hasArr(lp.exCostReduce) || hasArr(lp.selfExReduce),
         charge: hasArr(lp.chargeGrant),
-        returnPos: Boolean(lp.returnPos) || hasArr(lp.grantReturnPos) || hasArr(lp.allyWarp),
+        returnPos: onStunReturn || Boolean(lp.returnPos) || hasArr(lp.grantReturnPos) || hasArr(lp.allyWarp),
         reAdvent: Boolean(lp.reAdvent),
         rushGain: hasArr(lp.rushGain),
         knockback: hasArr(lp.knockback),
@@ -905,18 +910,19 @@ export function renderLibraryPage(ctx) {
                     if (lf.notes) tags.push(`<span class="badge badge-blue">前进 ${s.loop.notesAdvance.map((x) => x.min).join('/')}</span>`);
                     if (lf.ct) tags.push(`<span class="badge badge-green">CT ${s.loop.ctMods.map((x) => `${x.mode === 'shorten' ? '-' : '+'}${x.pct}%`).join('/')}</span>`);
                     if (lf.exUp) tags.push(`<span class="badge badge-gold">EX上昇+${s.loop.exUp.map((x) => x.value).join('/')}</span>`);
-                    if (lf.exGain) tags.push('<span class="badge badge-green">回EX</span>');
-                    if (lf.exReduce) tags.push('<span class="badge badge-amber">减耗</span>');
+                    if (lf.exGain) tags.push(`<span class="badge badge-green">${lf.inkDrain ? '墨染≥90 回EX' : '回EX'}</span>`);
+                    if (lf.exReduce) tags.push(`<span class="badge badge-amber">${lf.renkiDiscount ? '练气≥80 减耗' : '减耗'}</span>`);
                     if (lf.charge) tags.push('<span class="badge badge-blue">蓄力</span>');
                     const subGrants = parseSubAttrGrants(s);
                     if (subGrants.length) tags.push(`<span class="badge badge-gold">副属:${esc([...new Set(subGrants.map((g) => g.attr))].join('/'))}</span>`);
-                    if (lf.returnPos) tags.push('<span class="badge badge-blue">退1/贴位</span>');
+                    if (lf.returnPos) tags.push(`<span class="badge badge-blue">${lf.onStunReturn ? '击晕后贴第2位' : '退1/贴位'}</span>`);
                     if (lf.reAdvent) tags.push('<span class="badge badge-gold">再臨</span>');
                     if (lf.rushGain) tags.push('<span class="badge badge-green">RUSH+</span>');
                     if (lf.knockback) tags.push('<span class="badge badge-amber">击退/强制移动</span>');
                     if (resolveSkillHealSpec(s)) tags.push('<span class="badge badge-green">回复</span>');
 
-                    const dispRate = starPreview ? starPreview.previewRate : s.rate;
+                    const dispRate = s.cardKey === NEW_YEAR_KOUREI && s.skill === 'EX2+' ? '練気 × 60'
+                      : starPreview ? starPreview.previewRate : s.rate;
                     const dispHits = starPreview ? starPreview.previewHits : s.hits;
                     const rateDiffNote =
                       starPreview && (starPreview.rateDelta !== 0 || starPreview.hitsDelta !== 0)
@@ -946,6 +952,7 @@ export function renderLibraryPage(ctx) {
                       <td class="mono" style="white-space:nowrap">
                         <div><strong class="${starPreview && (starPreview.rateDelta !== 0 || starPreview.hitsDelta !== 0) ? 'text-gold' : ''}">${dispRate}% ×${dispHits}</strong></div>
                         ${rateDiffNote}
+                        ${s.cardKey === NEW_YEAR_PATER && s.skill.startsWith('EX2') ? `<div class="slot-face">墨染LV60 起 ${s.skill === 'EX2+' ? 4200 : 3000}%</div>` : ''}
                         <div class="slot-face" style="display:flex;align-items:center;gap:4px;margin-top:2px">${esc(s.range)} ${exCostBadge}</div>
                       </td>
                       <td style="min-width:140px;max-width:215px"><div style="display:flex;flex-wrap:wrap;gap:3px">${tags.join('') || '<span class="text-muted">—</span>'}</div></td>

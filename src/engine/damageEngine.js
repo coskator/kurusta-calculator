@@ -16,7 +16,95 @@ import {
   resolveMemberEquipment,
   roundUp,
 } from './constants.js';
-import { resolveEnemyTargets } from './enemyNotes.js';
+import { resolveInkCoverage } from './inkZone.js';
+import { parseEnemyTarget, resolveEnemyTargets } from './enemyNotes.js';
+
+export const NEW_YEAR_PATER = 'パテル|死神の謹賀新年';
+export const NEW_YEAR_KOUREI = '煌嶺|女帝新春モード';
+
+// Both cards start at 0/10/20. For パテル that's 0/2/4 covered cells per lane.
+export function newYearStartLevel(cardKey, tier) {
+  const ua = resolveCardStarAbility(cardKey, tier);
+  if (cardKey === NEW_YEAR_PATER) return (20 - ua.inkZoneInitFrontLine) * 5;
+  return ua?.startRenki ?? 0;
+}
+
+export function clampBattleLevel(raw, fallback = 0) {
+  if (raw === '' || raw == null) return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.min(100, Math.max(0, Math.floor(n))) : 0;
+}
+
+// Five lanes exist even with fewer enemies. Only tiles 0..19 count towards LV.
+// In a partial-battle preset with just LV, spread coverage evenly, left to right.
+// Live snapshots preserve the real, often asymmetric, five fronts.
+export function inkFrontsForLevel(level) {
+  const lv = clampBattleLevel(level);
+  return Array.from({ length: 5 }, (_, i) => 20 - Math.floor(lv / 5) - (i < lv % 5 ? 1 : 0));
+}
+
+export function inkLevel(fronts) {
+  return fronts.reduce((total, front) => total + 20 - front, 0);
+}
+
+export function newYearEffectValue(sk, eff, inkLv, renki) {
+  if (eff.refKind !== 'single') return eff.value;
+  if (sk.cardKey === NEW_YEAR_PATER && sk.skill.startsWith('EX2') && eff.type === '加攻') {
+    return inkLv >= 30 ? eff.value : 0;
+  }
+  if (sk.cardKey === NEW_YEAR_KOUREI) {
+    if (sk.skill === 'EX1' && eff.type === '加攻') return renki >= 50 ? 375 : eff.value;
+    if (sk.skill.startsWith('EX2')) {
+      if (eff.type === '加攻' && renki < 25) return 0;
+      if (eff.type === '暴伤' && renki < 50) return 0;
+    }
+  }
+  return eff.value;
+}
+
+function swordDanceStats(renki, active) {
+  return {
+    renki, active,
+    atk: active && renki >= 50 ? 300 : 0,
+    critChance: active && renki >= 80 ? 30 : 0,
+    ctShorten: active && renki >= 25 ? 20 : 0,
+  };
+}
+
+function validInkFronts(fronts) {
+  return Array.isArray(fronts) && fronts.length === 5 && fronts.every((n) => Number.isInteger(n) && n >= 0 && n <= 20);
+}
+
+function manualInkZone(slot, ds) {
+  if (!slot) return null;
+  const initial = newYearStartLevel(slot.cardKey, slot.tier) + (slot.activeSkill?.skill === 'EX2+' ? 20 : 0);
+  const lv = clampBattleLevel(ds.inkLv, initial);
+  const exact = validInkFronts(ds.inkFronts) && inkLevel(ds.inkFronts) === lv;
+  return { ownerIdx: slot.index, lv, fronts: exact ? [...ds.inkFronts] : inkFrontsForLevel(lv) };
+}
+
+// A single manual level cannot describe both sides of パテル's post-cast expansion.
+// Validate all bindings on import as well as when using the UI to edit the snapshot.
+function syncedInkMoments(zone, slots, ds, target) {
+  const sync = ds?.syncedInk;
+  if (!zone || !sync || sync.target !== target || !validInkFronts(sync.fronts) ||
+      !validInkFronts(ds.inkFronts) || ds.inkLv !== zone.lv ||
+      !sync.fronts.every((n, i) => n === zone.fronts[i] && n === ds.inkFronts[i]) ||
+      !Array.isArray(sync.casts) || !validInkFronts(sync.unison)) return null;
+  const casts = [];
+  for (const slot of slots) {
+    const entry = sync.casts[slot.index];
+    if (entry?.key !== slot.cardKey || entry?.skill !== (slot.activeSkill?.skill || '') ||
+        entry?.acting !== Boolean(slot.validCard && slot.acting) || !validInkFronts(entry?.fronts)) return null;
+    casts.push({ fronts: entry.fronts, lv: inkLevel(entry.fronts), beforePater: entry.beforePater === true });
+  }
+  return { casts, unison: { fronts: sync.unison, lv: inkLevel(sync.unison) } };
+}
+
+export function newYearTarget(damageSlot, targetEnemy) {
+  const override = Math.floor(Number(damageSlot?.enemyOverride));
+  return override > 0 ? Math.min(override, targetEnemy) : targetEnemy;
+}
 
 export function normalizeExtraHitsSkillTag(skillName) {
   return String(skillName || '')
@@ -299,13 +387,28 @@ export function calcHitMask(rangeStr, targetEnemy, enemyCount, k) {
   return k === targetEnemy ? 1 : 0;
 }
 
+// Only genuine EX snapshots have a lane set, including an empty one.
+// A manually selected strengthened skill without a snapshot keeps its preset.
+function lilyLaneStatus(lanes, enemyNotes, enemy) {
+  if (!lanes.includes(enemy)) return 'none';
+  return enemyNotes[enemy - 1] >= 12 ? 'flower' : 'bud';
+}
+
+function lilyWeakEnemies(skill, lanes, enemyNotes, count) {
+  if (!skill?.startsWith('EX2+') || !Array.isArray(lanes)) return [];
+  return lanes.filter((enemy) => enemy <= count && lilyLaneStatus(lanes, enemyNotes, enemy) === 'flower');
+}
+
 // Manual and EX use the same hit mask, per-lane rate and rounding. The headline
 // multiplier follows the slot's actual target after its enemy-count override.
 function calculateSkillByEnemy({
   skill, skillRange, skillHits, rate, varBonus, tgtNum, enemyCount, enemyNotes,
-  effAtk, otherMult, mechCut, enemyRed, effectAt,
+  effAtk, otherMult, mechCut, enemyRed, effectAt, laneMults, lilyLanes,
 }) {
   const rule = skill?.notesRate;
+  const lilyRates = skill?.cardKey === 'ラファエロ|カリスマ藝術家' && skill.skill.startsWith('EX2') && Array.isArray(lilyLanes)
+    ? skill.skill.startsWith('EX2+') ? { none: 750, bud: 795, flower: 855 } : { none: 600, bud: 630, flower: 660 }
+    : null;
   const perEnemy = [];
   let skillBaseRate = rate;
   let rawSkillSum = 0;
@@ -313,17 +416,22 @@ function calculateSkillByEnemy({
     const hitMask = skill ? calcHitMask(skillRange, tgtNum, enemyCount, k) : 0;
     const notes = enemyNotes[k - 1];
     const notesBoosted = Boolean(hitMask && rule && notes !== '' && notes <= rule.maxNotes);
-    const baseRate = notesBoosted ? rule.rate : rate;
+    const lilyStatus = hitMask && lilyRates ? lilyLaneStatus(lilyLanes, enemyNotes, k) : null;
+    const baseRate = lilyStatus ? lilyRates[lilyStatus] : notesBoosted ? rule.rate : rate;
     if (k === tgtNum) skillBaseRate = baseRate;
     const skillRate = hitMask ? baseRate + varBonus : 0;
     const markPct = effectAt('标记', k - 1);
     const vulnPct = effectAt('易伤', k - 1) - enemyRed;
     const debuffMultPct = ((100 + markPct) / 100) * ((100 + vulnPct) / 100) * 100;
-    const perHitRaw = effAtk * (skillRate / 100) * otherMult * (debuffMultPct / 100);
+    const lane = laneMults?.(k);
+    const perHitRaw = effAtk * (skillRate / 100) * (lane?.otherMult ?? otherMult) * (debuffMultPct / 100);
     const perHitAfterCut = perHitRaw <= 0 ? 0 : mechCut >= 100 ? 1 : (perHitRaw * (100 - mechCut)) / 100;
     const dmgRaw = perHitAfterCut * skillHits * hitMask;
     rawSkillSum += dmgRaw;
-    perEnemy.push({ enemy: k, hitMask, notes, notesBoosted, skillRate, markPct, vulnPct, debuffMultPct, dmgRaw });
+    perEnemy.push({ enemy: k, hitMask, notes, notesBoosted, skillRate, markPct, vulnPct, debuffMultPct, dmgRaw,
+      ...(lilyStatus ? { lilyStatus } : {}),
+      ...(lane ? { inkBonus: lane.inkBonus, inkStatus: lane.inkStatus, stunPct: lane.stunPct, elemPct: lane.elemPct } : {}),
+    });
   }
   const skillMin = roundUp(rawSkillSum);
   const skillExp = mechCut >= 100 ? skillMin : roundUp(rawSkillSum * 1.005);
@@ -335,7 +443,7 @@ function calculateSkillByEnemy({
 // (e.g. アナ《煌炎》/サチ《運命》 EX2 attack=全体 but 融解/聖痕=対象とその左右1レーン;
 //  ヒルディオーネ/クラウディア/エンジュ/クーシェン/ケイティ/ジグ/ラクシャ/煌嶺 EX1 attack=单体 but 易伤=敵全体;
 //  リップル EX1 attack=目标+左右1 but 易伤=敵単体).
-function resolveEffectDebuffRange(sk, eff, condStr = '') {
+export function resolveEffectDebuffRange(sk, eff, condStr = '') {
   const baseRange = sk?.range || '单体';
   const cond = String(condStr || eff?.condition || '');
   if (cond.includes('@ALL')) return '全体';
@@ -1704,6 +1812,12 @@ function evaluateDynamicEffectParams(skillObj, eff, slotIndex, partyMeta, damage
     }
   }
 
+  if (skillObj.cardKey === NEW_YEAR_PATER || skillObj.cardKey === NEW_YEAR_KOUREI) {
+    const caster = partyMeta.slots[casterSlots[0]];
+    value = newYearEffectValue(skillObj, eff, damageState.castInkLv ?? 0,
+      damageState.castRenki ?? caster?.swordDance?.renki ?? 0);
+  }
+
   // Star-level Unique Ability effect value scaling (DB baseline = ★5; ★3/★4 subtract deltaFrom5)
   if (!damageState.excelLegacyOhCompat && !skillObj.isSister && value > 0 && casterSlots.length > 0) {
     const casterSlot = partyMeta.slots[casterSlots[0]];
@@ -1752,6 +1866,12 @@ function evaluateDynamicSkillRate(skillObj, partyMeta, damageState, dbIndex) {
   const casterOhVal = Number(damageState.slots?.[casterSlotIdx >= 0 ? casterSlotIdx : 0]?.overheal ?? 200);
   const fohNow = Boolean(partyMeta.healDriveActive) || casterOhVal >= 200;
 
+  if (skillObj.cardKey === NEW_YEAR_PATER && baseSkill.startsWith('EX2') && damageState.castInkLv >= 60) {
+    return baseSkill === 'EX2+' ? 4200 : 3000;
+  }
+  if (skillObj.cardKey === NEW_YEAR_KOUREI && baseSkill === 'EX2+') {
+    return clampBattleLevel(damageState.castRenki) * 60;
+  }
   if (title === '爆誕見習いメイド' && baseSkill === 'EX2') {
     return casterRush >= 80 ? rate : 0;
   }
@@ -1791,19 +1911,6 @@ function evaluateDynamicSkillRate(skillObj, partyMeta, damageState, dbIndex) {
         triggered = Number(damageState.castEnemyStatusCounts.混乱 || 0) >= 1;
       }
       if (triggered) rate = stronger.rate;
-    }
-    // ラファエロ「カリスマ藝術家」EX2 / EX2+ (base): 百合の蕾 -> 630%/795%; 百合の花 (targetNotes >= 12) -> 660%/855%
-    if (title === 'カリスマ藝術家' && (baseSkill === 'EX2' || baseSkill === 'EX2+')) {
-      const hasLily =
-        damageState.castEnemyStatusCounts != null
-          ? Number(damageState.castEnemyStatusCounts.百合 || 0) >= 1
-          : false;
-      if (hasLily) {
-        const tNotes = damageState.targetNotes;
-        const isFlower = tNotes != null && tNotes >= 12;
-        if (baseSkill === 'EX2') rate = isFlower ? 660 : 630;
-        else rate = isFlower ? 855 : 795;
-      }
     }
   }
   // Star-level Unique Ability rate scaling (e.g. ヴィーナス|招福の明星 EX2: ★3=300%, ★4=400%, ★5=500%)
@@ -1904,7 +2011,8 @@ export function resolveAutoExtraHits(skillObj, ctx = {}) {
  */
 export function evaluateDamage(dbIndex, state) {
   const team = state.teams[state.activeTeamIndex] || state.teams[0];
-  const { enemyCountGlobal, targetGlobalNum, targetClampedFrom, enemyNotes, targetNotes } = resolveEnemyTargets(state.damage);
+  const { enemyCountGlobal, defaultTargetNum, targetGlobalNum, targetClampedFrom, enemyNotes, targetNotes } =
+    resolveEnemyTargets(state.damage, { override: state.damage.sourceMode === 'timeline' ? null : state.damage.syncedTarget });
   const dmg = { ...state.damage, targetNotes };
   const sp = state.skillSpecial || {};
   const records = state.skillRecords || [];
@@ -1921,7 +2029,7 @@ export function evaluateDamage(dbIndex, state) {
     const validCard = Boolean(card && !card.isSister);
 
     const acting = ds.acting !== '否';
-    const rawSkill = ds.skill || '';
+    const rawSkill = cardKey === NEW_YEAR_KOUREI && ds.swordDance === true && ds.skill === 'EX2' ? 'EX2+' : ds.skill || '';
     const isNormalOnly = !acting || rawSkill === '仅普攻' || rawSkill === '';
     const activeSkillKey = !isNormalOnly && validCard ? `${cardKey}|${rawSkill}` : '';
     const activeSkill = activeSkillKey ? dbIndex.skillByKey.get(activeSkillKey) : null;
@@ -2050,6 +2158,11 @@ export function evaluateDamage(dbIndex, state) {
     s.tier = slotTier;
     s.star = getEffectiveStar(slotTier);
     s.starAbility = s.validCard ? resolveCardStarAbility(s.cardKey, slotTier) : null;
+    if (s.validCard && s.cardKey === NEW_YEAR_KOUREI) {
+      const active = ds.swordDance === true || s.activeSkill?.skill === 'EX2+';
+      const renki = clampBattleLevel(ds.renki, newYearStartLevel(s.cardKey, slotTier) + (active ? 30 : 0));
+      s.swordDance = swordDanceStats(renki, active);
+    }
 
     // When team uses autoBaseStats (and slot does not opt into direct custom final stats),
     // compute pre-battle ATK/HP from tier + Sister 基礎ATK% + normal/over enchant ATK/HP% + equip (Weapon+Armor+Wiki Accessory).
@@ -2121,6 +2234,33 @@ export function evaluateDamage(dbIndex, state) {
   );
   const distinctProfessions = new Set(slots.filter((s) => s.validCard && s.profession !== '无').map((s) => s.profession)).size;
   const distinctAttackTypes = new Set(slots.filter((s) => s.validCard && s.attackType && s.attackType !== '无').map((s) => s.attackType)).size;
+
+  const pater = slots.find((s) => s.validCard && s.cardKey === NEW_YEAR_PATER);
+  const recordUses = (rec) => {
+    const n = rec.uses === '' || rec.uses == null ? 1 : Number(rec.uses);
+    return Number.isInteger(n) && n >= 0 ? n : 0;
+  };
+  const hasFlameZone = records.some((r) => r.char === '煌嶺' && r.face === '大欲の女帝' && r.skill === '焔界' &&
+    recordUses(r) > 0);
+  const inkZone = hasFlameZone ? null : manualInkZone(pater, dmg.slots[pater?.index]);
+  const inkTarget = pater ? newYearTarget(dmg.slots[pater.index], targetGlobalNum) : null;
+  const syncedInk = syncedInkMoments(inkZone, slots, dmg.slots[pater?.index], inkTarget);
+  const unisonInkZone = syncedInk?.unison ?? inkZone;
+  const lilyCaster = slots.find((s) => {
+    if (!s.acting || s.cardKey !== 'ラファエロ|カリスマ藝術家' || !s.activeSkill?.skill.startsWith('EX2')) return false;
+    const meta = dmg.slots[s.index].syncedLily;
+    return meta?.skill === s.activeSkill.skill && Array.isArray(meta.lanes) && meta.lanes.length <= 5 &&
+      meta.lanes.every((v) => Number.isInteger(v) && v >= 1 && v <= 5) && Array.isArray(meta.beforeSlots);
+  });
+  const syncedLily = lilyCaster ? dmg.slots[lilyCaster.index].syncedLily : null;
+  const lilyWeak = syncedLily ? lilyWeakEnemies(syncedLily.skill, syncedLily.lanes, enemyNotes,
+    newYearTarget(dmg.slots[lilyCaster.index], enemyCountGlobal)) : [];
+  dmg.castInkLv = inkZone?.lv ?? 0;
+  const weakTarget = pater && distinctProfessions >= 4 && (
+    pater.activeSkill?.skill === 'EX2+' ||
+    records.some((r) => r.char === pater.char && r.face === pater.face && r.skill === 'EX2+' &&
+      r._syncSource !== 'exloop' && recordUses(r) > 0)
+  ) ? newYearTarget(dmg.slots[pater.index], targetGlobalNum) : 0;
 
   // 4. Heal Drive calculation (automatic when アナ「賀正ウェルカム」in team + 賀正状態 registered)
   // Wiki & Excel verified: HEAL-type recovery EX converts full-overheal excess heal% × 1.5 into team ATK% (25CT)
@@ -2273,11 +2413,7 @@ export function evaluateDamage(dbIndex, state) {
     if (!sk) return;
 
     // Validate uses: non-negative integer; blank defaults to 1
-    let uses = 1;
-    if (rec.uses !== '' && rec.uses != null) {
-      const n = Number(rec.uses);
-      uses = Number.isInteger(n) && n >= 0 ? n : 0;
-    }
+    const uses = recordUses(rec);
     recSummary.valid = true;
 
     const casterSlotIndices = slots
@@ -2328,10 +2464,12 @@ export function evaluateDamage(dbIndex, state) {
       }
     }
 
+    const syncedEnemy = rec._syncSource === 'exloop' ? parseEnemyTarget(rec.target) : null;
     for (const eff of sk.effects) {
       const ovr = (rec.overrides && rec.overrides[eff.slot]) || {};
       const dyn = evaluateDynamicEffectParams(sk, eff, eff.slot, partyMeta, {
         ...dmg,
+        targetNotes: syncedEnemy ? enemyNotes[syncedEnemy - 1] : targetNotes,
         enemyExGauge: sp.enemyExGauge,
         sisterActiveManualUses,
         recordUses: uses,
@@ -2594,7 +2732,7 @@ export function evaluateDamage(dbIndex, state) {
     const tgtNum = s.acting ? Math.min(enemyCount, targetGlobalNum) : 0;
 
     const baseAtk = roundUp(s.baseAtk); // tok=0 in v2.x
-    const skillAtkBuff = sumEffect('加攻', i) + healDriveAtk;
+    const skillAtkBuff = sumEffect('加攻', i) + healDriveAtk + (s.swordDance?.atk || 0);
     const selfAtkAdd = Number(ds.selfAtkBuff) || 0;
     const chargeAdd = ds.charge === '有' ? 50 : 0;
     const totalAtkPct = selfAtkAdd + chargeAdd + skillAtkBuff;
@@ -2607,7 +2745,7 @@ export function evaluateDamage(dbIndex, state) {
     let skillHits = 0;
     let skillRange = '无';
     if (s.activeSkill) {
-      rate = evaluateDynamicSkillRate(s.activeSkill, partyMeta, dmg, dbIndex);
+      rate = evaluateDynamicSkillRate(s.activeSkill, partyMeta, s.swordDance ? { ...dmg, castRenki: s.swordDance.renki } : dmg, dbIndex);
       const vt = s.activeSkill.varType;
       if (vt && s.activeSkill.varCoef) {
         const refInput =
@@ -2684,31 +2822,37 @@ export function evaluateDamage(dbIndex, state) {
     const critPct = ds.crit === '是' ? 150 + critBuff + accCrit + gearCrit : 100;
 
     const elemBuff = sumEffect('属性伤害', i);
-    const hasManualWeaknessGrant =
+    const hasManualWeaknessGrant = !syncedLily && (
       (s.face === 'カリスマ藝術家' && s.activeSkill?.skill === 'EX2+（强化）') ||
-      evaluatedRecords.some((er) => er.valid && er.face === 'カリスマ藝術家' && er.skill === 'EX2+（强化）');
-    const elemPct =
+      evaluatedRecords.some((er) => er.valid && er.face === 'カリスマ藝術家' && er.skill === 'EX2+（强化）'));
+    const baseElemPct =
       ds.element === '有利' || s.effectiveGod || hasManualWeaknessGrant
         ? 150 + elemBuff + accElem
         : ds.element === '不利'
         ? 50
         : 100;
 
-    const stunBuff = sumEffect('眩晕加算', i);
-    const stunPct = ds.stun === '是' ? 200 + stunBuff + accStun : 100;
-
+    const baseStunBuff = sumEffect('眩晕加算', i);
     const boostPct = 100 + sumEffect('BOOST', i);
     const indepMult = 100 + sumEffect('别枠乘算', i);
     const indepTaken = 100 + sumEffect('别枠被伤', i);
     const jSidePct = (indepMult * indepTaken) / 100;
 
-    const otherMult =
-      (rushPct / 100) *
-      (critPct / 100) *
-      (elemPct / 100) *
-      (stunPct / 100) *
-      (boostPct / 100) *
-      (jSidePct / 100);
+    const castInk = syncedInk?.casts[i] ?? inkZone;
+    const isWeakAt = (enemy, normal = false) =>
+      (enemy === weakTarget && weakTarget > 0 && !castInk?.beforePater && !(normal && syncedInk && i === pater.index)) ||
+      (lilyWeak.includes(enemy) && !syncedLily.beforeSlots.includes(i) && !(normal && s === lilyCaster));
+    const laneMults = (enemy) => {
+      const coverage = resolveInkCoverage(castInk, enemyNotes, enemy, dmg.inkAssumeInside);
+      const inkBonus = ds.stun === '是' ? coverage.bonus : 0;
+      const stunBuff = baseStunBuff + coverage.bonus;
+      const stunPct = ds.stun === '是' ? 200 + stunBuff + accStun : 100;
+      const elemPct = isWeakAt(enemy) ? 150 + elemBuff + accElem : baseElemPct;
+      const otherMult = (rushPct / 100) * (critPct / 100) * (elemPct / 100) * (stunPct / 100) *
+        (boostPct / 100) * (jSidePct / 100);
+      return { inkBonus, inkStatus: coverage.status, stunBuff, stunPct, elemPct, otherMult };
+    };
+    const { stunBuff, stunPct, elemPct, otherMult } = laneMults(tgtNum);
 
     const mcInfo = resolveSlotMechCut(ds, s, state.raid, i, skillRange, dmg.autoRaidMechCut !== false);
     const mechCut = mcInfo.skillMechCut;
@@ -2719,13 +2863,16 @@ export function evaluateDamage(dbIndex, state) {
     const { skillBaseRate, skillTotalRate, skillMin, skillExp, skillMax, perEnemy } = calculateSkillByEnemy({
       skill: s.activeSkill, skillRange, skillHits, rate, varBonus, tgtNum, enemyCount, enemyNotes,
       effAtk, otherMult, mechCut, enemyRed, effectAt: (type, enemy) => sumEffect(type, i, enemy),
+      laneMults: inkZone || weakTarget || syncedLily ? laneMults : null,
+      lilyLanes: s === lilyCaster ? syncedLily.lanes : null,
     });
 
     // Normal attack expected damage (always single-target for auto gimmick reduction)
     let normalExp = 0;
     if (s.acting && s.validCard && tgtNum >= 1 && tgtNum <= enemyCount) {
       const paDeb = perEnemy[tgtNum - 1]?.debuffMultPct ?? 100;
-      const paPer = effAtk * 1 * otherMult * (paDeb / 100);
+      const normalMult = isWeakAt(tgtNum) && !isWeakAt(tgtNum, true) ? otherMult * baseElemPct / elemPct : otherMult;
+      const paPer = effAtk * 1 * normalMult * (paDeb / 100);
       if (paPer > 0) {
         normalExp = normalMechCut >= 100 ? 1 : roundUp(((paPer * (100 - normalMechCut)) / 100) * 1.005);
       }
@@ -2813,22 +2960,22 @@ export function evaluateDamage(dbIndex, state) {
     const vulnPct = leaderRes.perEnemy[k].vulnPct;
 
     const uElemChoice = ue.element || '跟随领队';
+    const weakOnUnison = weakTarget === k + 1 || lilyWeak.includes(k + 1);
     const elemPct =
       uElemChoice === '跟随领队'
-        ? leaderRes.elemPct
-        : uElemChoice === '有利' || leaderRes.slot.effectiveGod
+        ? weakOnUnison ? 150 + leaderRes.elemBuff + leaderAccElem : leaderRes.perEnemy[k].elemPct ?? leaderRes.elemPct
+        : uElemChoice === '有利' || leaderRes.slot.effectiveGod || weakOnUnison
         ? 150 + leaderRes.elemBuff + leaderAccElem
         : uElemChoice === '不利'
         ? 50
         : 100;
 
     const uStunChoice = ue.stun || '跟随领队';
-    const stunPct =
-      uStunChoice === '跟随领队'
-        ? leaderRes.stunPct
-        : uStunChoice === '是'
-        ? 200 + leaderRes.stunBuff + leaderAccStun
-        : 100;
+    const stunned = uStunChoice === '跟随领队' ? dmg.slots[leaderIdx]?.stun === '是' : uStunChoice === '是';
+    const ink = resolveInkCoverage(unisonInkZone, enemyNotes, k + 1, dmg.inkAssumeInside);
+    const stunPct = stunned
+      ? 200 + sumEffect('眩晕加算', leaderIdx) + ink.bonus + leaderAccStun
+      : 100;
 
     const cut =
       ue.mechCut !== '' && ue.mechCut != null && Number.isFinite(Number(ue.mechCut))
@@ -2860,6 +3007,7 @@ export function evaluateDamage(dbIndex, state) {
 
     unisonEnemies.push({
       enemy: k + 1,
+      ...(unisonInkZone ? { inkBonus: stunned ? ink.bonus : 0, inkStatus: ink.status } : {}),
       markPct,
       vulnPct,
       elemPct,
@@ -2879,10 +3027,14 @@ export function evaluateDamage(dbIndex, state) {
   return {
     partyMeta,
     enemyCountGlobal,
+    defaultTargetNum,
     targetGlobalNum,
     targetClampedFrom,
     enemyNotes,
     targetNotes,
+    inkZone,
+    inkTarget,
+    syncedInk,
     healDrive: {
       active: healDriveOn || healDriveTotalLayers > 0,
       layers: healDriveTotalLayers,
@@ -2986,8 +3138,6 @@ function formatConditionShortLabel(cond, effType) {
 
 function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum) {
   const team = state.teams[state.activeTeamIndex] || state.teams[0];
-  const { enemyCountGlobal, targetGlobalNum, targetClampedFrom, enemyNotes, targetNotes } = resolveEnemyTargets(state.damage);
-  const dmg = { ...state.damage, targetNotes };
   const sp = state.skillSpecial || {};
   const steps = Array.isArray(timelineResult?.steps) ? timelineResult.steps : [];
 
@@ -3009,6 +3159,9 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
   const evalSt = steps[evalIdx];
   const evalStep = evalSt.step;
   const evalCt = evalSt.totalCt;
+  const { enemyCountGlobal, defaultTargetNum, targetGlobalNum, targetClampedFrom, enemyNotes, targetNotes } =
+    resolveEnemyTargets(state.damage, { override: evalSt.targetOverride ?? evalSt.targetEnemy });
+  const dmg = { ...state.damage, targetNotes };
 
   // Action map on the evaluated step S
   const actOnEvalBySlot = new Map();
@@ -3274,6 +3427,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
   // and cast use-count injected for a specific cast moment
   const makeCastDmgCtx = (castRush, extra = null) => ({
     ...dmg,
+    targetNotes: enemyNotes[(extra?.castTarget ?? targetGlobalNum) - 1],
     enemyExGauge: sp.enemyExGauge,
     isTimelineMode: true,
     castExBefore: extra?.castExBefore ?? null,
@@ -3282,6 +3436,8 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
     castSelfEx2Uses: extra?.castSelfEx2Uses ?? null,
     castAwakeTransitions: extra?.castAwakeTransitions ?? null,
     castSashaMochi: extra?.castSashaMochi ?? null,
+    castInkLv: extra?.castInkLv ?? 0,
+    castRenki: extra?.castRenki ?? 0,
     castBurstLv: extra?.castBurstLv ?? null,
     castBellLv: extra?.castBellLv ?? null,
     castReincarnationLv: extra?.castReincarnationLv ?? null,
@@ -3368,6 +3524,8 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
     const {
       phase,
       step,
+      castTarget = targetGlobalNum,
+      castEnemyCount = enemyCountGlobal,
       castCt,
       orderPos,
       castRush,
@@ -3386,6 +3544,8 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
       castSelfEx2Uses = null,
       castAwakeTransitions = null,
       castSashaMochi = null,
+      castInkLv = 0,
+      castRenki = 0,
       castBurstLv = null,
       castBellLv = null,
       castReincarnationLv = null,
@@ -3411,12 +3571,15 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
         eff.slot,
         castPartyMeta,
         makeCastDmgCtx(castRush, {
+          castTarget,
           castExBefore,
           castSeqNum,
           castSelfEx1Uses,
           castSelfEx2Uses,
           castAwakeTransitions,
           castSashaMochi,
+          castInkLv,
+          castRenki,
           castBurstLv,
           castBellLv,
           castReincarnationLv,
@@ -3524,7 +3687,8 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
           : sk.range;
       const enemyMask =
         effType === '标记' || effType === '易伤' || effType === '别枠被伤'
-          ? resolveDebuffEnemyMask('自动', targetGlobalNum, enemyCountGlobal, debuffRange)
+          ? resolveDebuffEnemyMask('自动', castTarget,
+              debuffRange === '全体' ? enemyCountGlobal : Math.min(enemyCountGlobal, castEnemyCount), debuffRange)
           : [true, true, true, true, true];
 
       const fohOkNow = Boolean(healDriveAtCast) || Boolean(castPartyMeta.healDriveActive) || liveHpAtCast >= 300;
@@ -3775,6 +3939,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
       pushSkillEffectsAsInstances(sk, {
         phase: 'pre',
         step: st.step,
+        castTarget: st.targetEnemy,
         castCt: st.totalCt,
         orderPos: ordPos,
         castRush: ev.rushAtTrigger != null ? ev.rushAtTrigger : st.rushBefore ?? 0,
@@ -3849,6 +4014,8 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
       pushSkillEffectsAsInstances(sk, {
         phase: 'cast',
         step: st.step,
+        castTarget: a.targetEnemy ?? st.targetEnemy,
+        castEnemyCount: a.enemyCount,
         castCt: st.totalCt,
         orderPos: a.orderPos != null ? a.orderPos : 0,
         castRush: a.rushAtSkill != null ? a.rushAtSkill : st.rushAfter ?? 0,
@@ -3864,6 +4031,8 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
         castSelfEx2Uses: castEx2BySlot[a.slotIdx],
         castAwakeTransitions: a.awakeTransitionsAtCast ?? null,
         castSashaMochi: a.sashaMochiAtCast ?? null,
+        castInkLv: a.inkLvAtCast ?? 0,
+        castRenki: a.renkiAtCast ?? 0,
         castBurstLv: a.burstLvAtCast ?? null,
         castBellLv: a.bellLvAtCast ?? null,
         castReincarnationLv: a.reincarnationLvAtCast ?? null,
@@ -3872,18 +4041,16 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
         castEnemyStatusCounts: a.enemyStatusAtCast || null,
         castHpPct: a.partyHpPctBeforeCast != null ? a.partyHpPctBeforeCast : st.partyHpPctAfter,
       });
+      if (slot.cardKey === NEW_YEAR_PATER && a.executed === 'EX2+' && distinctProfessions >= 4) {
+        weaknessGrants.push({ step: st.step, castCt: st.totalCt, orderPos: a.orderPos ?? 0,
+          enemy: a.targetEnemy ?? a.inkTarget ?? newYearTarget(dmg.slots[a.slotIdx], st.targetEnemy ?? targetGlobalNum) });
+      }
       if (slot.face === '雨のち新春晴れ' && a.executed === 'EX2+' && (a.sashaMochiAtCast || 0) >= 7) {
         weaknessGrants.push({ step: st.step, castCt: st.totalCt, orderPos: a.orderPos != null ? a.orderPos : 0 });
       }
-      // ラファエロ|カリスマ藝術家 EX2+: grants 弱点属性 (1CT) to enemies with 百合の花
-      // (EX2+（强化） assumes 百合の花 active; base EX2+ checks live 百合 + targetNotes >= 12)
-      if (slot.face === 'カリスマ藝術家' && String(a.executed || '').startsWith('EX2+')) {
-        const tNotes = targetNotes;
-        const lilyFlowerActive =
-          a.executed === 'EX2+（强化）' ||
-          ((a.enemyStatusAtCast?.百合 || 0) >= 1 && tNotes != null && tNotes >= 12);
-        if (lilyFlowerActive) {
-          weaknessGrants.push({ step: st.step, castCt: st.totalCt, orderPos: a.orderPos != null ? a.orderPos : 0 });
+      if (slot.cardKey === 'ラファエロ|カリスマ藝術家' && a.executed.startsWith('EX2+')) {
+        for (const enemy of lilyWeakEnemies(a.executed, a.lilyEnemiesAtCast, enemyNotes, a.enemyCount ?? enemyCountGlobal)) {
+          weaknessGrants.push({ step: st.step, castCt: st.totalCt, orderPos: a.orderPos ?? 0, enemy });
         }
       }
       // Special: 蘭美|バニーサンタ EX2 2回目以降 self ATK+300% (1CT) when timeline casts base EX2 >= 2 times (including prior EX2 count)
@@ -3984,6 +4151,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
       pushSkillEffectsAsInstances(sk, {
         phase: phaseStr,
         step: st.step,
+        castTarget: st.targetEnemy,
         castCt: st.totalCt,
         orderPos: ordPos,
         castRush: ev.rushAtTrigger != null ? ev.rushAtTrigger : st.rushAfter ?? 0,
@@ -4210,6 +4378,12 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
   });
 
   // 6. Per-character damage evaluation at exact intra-unison orderPos
+  const leaderIdx =
+    evalSt.leaderIdx != null && evalSt.leaderIdx >= 0 && evalSt.leaderIdx < 5
+      ? evalSt.leaderIdx
+      : (evalSt.actions && evalSt.actions.length > 0 && evalSt.actions[0].slotIdx >= 0 && evalSt.actions[0].slotIdx < 5)
+      ? evalSt.actions[0].slotIdx
+      : 0;
   const charResults = [];
   for (let i = 0; i < 5; i++) {
     const s = slots[i];
@@ -4242,15 +4416,23 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
         : 0
       : 0;
 
-    const skillAtkBuff = sumEffectAt('加攻', i, skillMoment);
+    if (s.validCard && s.cardKey === NEW_YEAR_KOUREI) {
+      const us = evalSt.uniqueStateAfter?.[i];
+      s.swordDance = swordDanceStats(actObj?.renkiAtCast ?? us?.renki ?? 0, Boolean(actObj?.wasAwakeAtCast ?? us?.active));
+    }
+    const swordAtk = s.swordDance?.atk || 0;
+    const skillAtkBuff = sumEffectAt('加攻', i, skillMoment) + swordAtk;
     const totalAtkPct = selfAtkAdd + chargeAdd + skillAtkBuff;
     const atkMult = 1 + totalAtkPct / 100;
     const effAtk = roundUp(baseAtk * atkMult);
 
-    const normalAtkBuff = sumEffectAt('加攻', i, normalMoment);
+    const normalAtkBuff = sumEffectAt('加攻', i, normalMoment) + swordAtk;
     const normalEffAtk = roundUp(baseAtk * (1 + (selfAtkAdd + normalChargeAdd + normalAtkBuff) / 100));
 
-    const unisonAtkBuff = sumEffectAt('加攻', i, unisonMoment);
+    const swordAfter = s.swordDance && actObj
+      ? swordDanceStats(actObj.renkiAfterSkill ?? s.swordDance.renki, actObj.swordDanceAfterSkill ?? s.swordDance.active)
+      : null;
+    const unisonAtkBuff = sumEffectAt('加攻', i, unisonMoment) + (swordAfter?.atk ?? swordAtk);
     const unisonEffAtk = roundUp(baseAtk * (1 + (selfAtkAdd + chargeAdd + unisonAtkBuff) / 100));
 
     // Real-time RUSH from timeline at skill & normal moments
@@ -4278,11 +4460,14 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
         s.activeSkill,
         partyMeta,
         makeCastDmgCtx(liveSkillRush, {
+          castTarget: tgtNum,
           castExBefore: actObj?.exBeforeAction ?? evalSt.exBefore,
           castSeqNum: castSeqBySkillKey.get(s.activeSkill.key) || 1,
           castSelfEx1Uses: castEx1BySlot[i],
           castSelfEx2Uses: castEx2BySlot[i],
           castDelusionLv: liveDelusionLv,
+          castInkLv: actObj?.inkLvAtCast,
+          castRenki: actObj?.renkiAtCast,
           castCravingLv: liveCravingLv,
           castBellLv: liveBellLv,
           castEnemyStatusCounts: actObj?.enemyStatusAtCast || null,
@@ -4351,13 +4536,14 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
     const accStun = accType === '眩晕' ? Math.min(accVal, 50) : 0;
     const accUnison = accType === '合击' ? Math.min(accVal, 300) : 0;
 
-    const calcMultsAt = (moment, rushVal) => {
+    const calcMultsAt = (moment, rushVal, enemy = tgtNum) => {
       const rushPct = calcRushPercent(rushVal);
       const critBuff = sumEffectAt('暴伤', i, moment);
       const gearCrit = s.equipInfo?.equipCritDmg || 0;
       const critPct = ds.crit === '是' ? 150 + critBuff + accCrit + gearCrit : 100;
       const elemBuff = sumEffectAt('属性伤害', i, moment);
       const hasWeaknessGrantNow = weaknessGrants.some((wg) => {
+        if (wg.enemy && wg.enemy !== enemy) return false;
         if (evalCt - wg.castCt >= 1) return false;
         if (wg.step < evalStep) return true;
         if (moment.kind === 'normal') return wg.orderPos < moment.orderPos;
@@ -4370,7 +4556,11 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
           : ds.element === '不利'
           ? 50
           : 100;
-      const stunBuff = sumEffectAt('眩晕加算', i, moment);
+      const zone = moment.kind === 'unison' ? snap.unisonInkZone : actObj?.inkZoneAtCast;
+      const coverage = resolveInkCoverage(zone, enemyNotes, enemy, dmg.inkAssumeInside);
+      // Unison can opt into stun independently of the leader's personal attack.
+      const inkBonus = ds.stun === '是' ? coverage.bonus : 0;
+      const stunBuff = sumEffectAt('眩晕加算', i, moment) + coverage.bonus;
       const stunPct = ds.stun === '是' ? 200 + stunBuff + accStun : 100;
       const boostPct = 100 + sumEffectAt('BOOST', i, moment);
       const indepMult = 100 + sumEffectAt('别枠乘算', i, moment);
@@ -4378,12 +4568,17 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
       const jSidePct = (indepMult * indepTaken) / 100;
       const otherMult =
         (rushPct / 100) * (critPct / 100) * (elemPct / 100) * (stunPct / 100) * (boostPct / 100) * (jSidePct / 100);
-      return { rushPct, critBuff, critPct, elemBuff, elemPct, stunBuff, stunPct, boostPct, jSidePct, otherMult };
+      return { rushPct, critBuff, critPct, elemBuff, elemPct, inkBonus, inkStatus: coverage.status,
+        inkPotential: coverage.bonus, stunBuff, stunPct, boostPct, jSidePct, otherMult };
     };
 
     const skM = calcMultsAt(skillMoment, liveSkillRush);
     const nmM = calcMultsAt(normalMoment, liveNormalRush);
     const uniM = calcMultsAt(unisonMoment, evalSt.rushAfter ?? 0);
+    const laneWeakness = weaknessGrants.some((wg) => wg.enemy && evalCt - wg.castCt < 1);
+    if (leaderIdx === i && (snap.unisonInkZone || laneWeakness)) {
+      uniM.lanes = enemyNotes.map((_, k) => calcMultsAt(unisonMoment, evalSt.rushAfter ?? 0, k + 1));
+    }
 
     const mcInfo = resolveSlotMechCut(ds, s, state.raid, i, skillRange, dmg.autoRaidMechCut !== false);
     const mechCut = mcInfo.skillMechCut;
@@ -4394,6 +4589,8 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
     const { skillBaseRate, skillTotalRate, skillMin, skillExp, skillMax, perEnemy } = calculateSkillByEnemy({
       skill: s.activeSkill, skillRange, skillHits, rate, varBonus, tgtNum, enemyCount, enemyNotes,
       effAtk, otherMult: skM.otherMult, mechCut, enemyRed,
+      laneMults: actObj?.inkZoneAtCast || laneWeakness || actObj?.lilyEnemiesAtCast ? (k) => calcMultsAt(skillMoment, liveSkillRush, k) : null,
+      lilyLanes: actObj?.lilyEnemiesAtCast,
       effectAt: (type, enemy) => sumEffectAt(type, i, skillMoment, enemy),
     });
 
@@ -4462,12 +4659,6 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
   }
 
   // 7. Unison Attack Calculation on step S (uses real step leader, unison participants, unison-moment buffs & step-end RUSH!)
-  const leaderIdx =
-    evalSt.leaderIdx != null && evalSt.leaderIdx >= 0 && evalSt.leaderIdx < 5
-      ? evalSt.leaderIdx
-      : (evalSt.actions && evalSt.actions.length > 0 && evalSt.actions[0].slotIdx >= 0 && evalSt.actions[0].slotIdx < 5)
-      ? evalSt.actions[0].slotIdx
-      : 0;
   const leaderRes = charResults[leaderIdx];
   const anyInvalidParticipant = charResults.some((c) => c.slot.isUnisonParticipant && c.slot.invalidSkill);
 
@@ -4487,7 +4678,6 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
   const leaderAccVal = Math.max(0, Number(leaderRes.slot.effectiveOverEnchantVal) || 0);
   const leaderAccElem = leaderAccType === '克制' ? Math.min(leaderAccVal, 35) : 0;
   const leaderAccStun = leaderAccType === '眩晕' ? Math.min(leaderAccVal, 50) : 0;
-  const leaderUniM = leaderRes.unisonMults;
 
   const unisonEnemies = [];
   let uniMin = 0;
@@ -4497,13 +4687,15 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
   for (let k = 0; k < 5; k++) {
     const ue = (dmg.unison?.enemies && dmg.unison.enemies[k]) || {};
     const markPct = sumEffectAt('标记', leaderIdx, { kind: 'unison' }, k);
+    const leaderUniM = leaderRes.unisonMults.lanes?.[k] ?? leaderRes.unisonMults;
     const vulnPct = sumEffectAt('易伤', leaderIdx, { kind: 'unison' }, k) - leaderRes.enemyRed;
 
     const uElemChoice = ue.element || '跟随领队';
     const elemPct =
       uElemChoice === '跟随领队'
         ? leaderUniM.elemPct
-        : uElemChoice === '有利' || leaderRes.slot.effectiveGod
+        : uElemChoice === '有利' || leaderRes.slot.effectiveGod ||
+          weaknessGrants.some((wg) => wg.enemy === k + 1 && evalCt - wg.castCt < 1)
         ? 150 + leaderUniM.elemBuff + leaderAccElem
         : uElemChoice === '不利'
         ? 50
@@ -4547,6 +4739,10 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
 
     unisonEnemies.push({
       enemy: k + 1,
+      ...(snap.unisonInkZone ? {
+        inkBonus: uStunChoice === '跟随领队' ? leaderUniM.inkBonus : uStunChoice === '是' ? leaderUniM.inkPotential : 0,
+        inkStatus: leaderUniM.inkStatus,
+      } : {}),
       markPct,
       vulnPct,
       elemPct,
@@ -4643,7 +4839,9 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
   return {
     sourceMode: 'timeline',
     partyMeta,
+    inkZone: snap.inkZone ?? null,
     enemyCountGlobal,
+    defaultTargetNum,
     targetGlobalNum,
     targetClampedFrom,
     enemyNotes,
@@ -4683,6 +4881,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
     timelineEval: {
       evalStep,
       evalCt,
+      targetOverride: evalSt.targetOverride ?? null,
       totalSteps: steps.length,
       totalAxisCt: steps[steps.length - 1]?.totalCt ?? evalCt,
       execOrder: evalSt.execOrder || [],
@@ -4708,6 +4907,7 @@ export function evaluateTimelineDamage(dbIndex, state, timelineResult, evalStep 
       const sub = st.step === res.timelineEval.evalStep ? res : evaluateTimelineStepCore(dbIndex, state, timelineResult, st.step);
       const summary = {
         step: st.step,
+        targetEnemy: sub.targetGlobalNum,
         totalCt: st.totalCt,
         dt: st.dt,
         rushAfter: st.rushAfter ?? 0,

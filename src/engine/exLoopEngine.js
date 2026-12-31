@@ -20,8 +20,16 @@ import {
   resolveMemberEquipment,
 } from './constants.js';
 import {
+  NEW_YEAR_KOUREI,
+  NEW_YEAR_PATER,
+  calcHitMask,
+  inkFrontsForLevel,
+  inkLevel,
+  newYearEffectValue,
+  newYearStartLevel,
   parseSubAttrGrants,
   resolveAutoExtraHits,
+  resolveEffectDebuffRange,
   resolveEffectDurationMeta,
   resolveEffectiveBaseHits,
   resolveSkillHealSpec,
@@ -29,7 +37,7 @@ import {
   resolveSubAttrGrantTargets,
   skillHasExplicitSubAttrGrant,
 } from './damageEngine.js';
-import { resolveEnemyTargets } from './enemyNotes.js';
+import { parseEnemyTarget, resolveEnemyTargets } from './enemyNotes.js';
 
 // ============================================================
 // 1. Core Formula Primitives (Wiki-verified)
@@ -975,6 +983,8 @@ export function parseUniqueStateSpec(card) {
       .replace(/\[通\]/g, '');
   const normal = cleanEx(normalRaw);
   const awake = cleanEx(awakeRaw);
+  const cardKey = card.key || `${card.name}|${card.title}`;
+  const swordDance = cardKey === NEW_YEAR_KOUREI;
 
   const mMax = normal.match(/ゲージが(?:最大（初期)?「(\d+)」(?:）まで)?溜まると/);
   const maxGauge = mMax ? Number(mMax[1]) : 3;
@@ -987,7 +997,9 @@ export function parseUniqueStateSpec(card) {
 
   // Parse charge rule in normal state (covers all 68 unique-state cards accurately!)
   let chargeRule = { kind: 'self_action', amount: 1 };
-  if (normal.includes('1CT経過ごとに') && normal.includes('ユニゾンアタック時に')) {
+  if (swordDance) {
+    chargeRule = { kind: 'lead_unison', amount: 1 };
+  } else if (normal.includes('1CT経過ごとに') && normal.includes('ユニゾンアタック時に')) {
     const mUni = normal.match(/ユニゾンアタック時に.*?「(\d+)」/);
     chargeRule = { kind: 'ct_1_unison_4', ctGain: 1, unisonGain: mUni ? Number(mUni[1]) : 4 };
   } else if (/(\d+)CT経過ごとに/.test(normal)) {
@@ -1051,11 +1063,18 @@ export function parseUniqueStateSpec(card) {
 
   const upgradeEx1 = awake.includes('「EXスキル1」が「EXスキル1＋」') || awake.includes('「EXスキル1」が「EXスキル1+」');
   const upgradeEx2 = /EX(?:スキル)?2[＋+]/.test(awake);
-  const exitOnEx2Plus = /EX(?:スキル)?2[＋+]を使用すると/.test(awake);
+  const exitOnEx2Plus = !swordDance && /EX(?:スキル)?2[＋+]を使用すると/.test(awake);
   const decOnNormal = awake.includes('自身が通常攻撃を行った行動終了後') && awake.includes('ゲージが「1」減少');
 
   const onEnterEffects = [];
   const whileActiveEffects = [];
+  if (swordDance) {
+    onEnterEffects.push({ kind: 'sword_dance', label: '领队合击+1，入剣舞时練気+30，EX2+耗1槽，退态練気−50' });
+    whileActiveEffects.push({ kind: 'renki_ct', pct: 20, label: '練気25/50/80 时自身 CT−20% / ATK+300% / 暴击率+30%' });
+  }
+  if (cardKey === NEW_YEAR_PATER) {
+    onEnterEffects.push({ kind: 'enter_ink_zone', durationCt: 40, label: '墨染全线前扩4格，刷新40CT' });
+  }
 
   // --- While-active permanent effects ---
   const mExUpActive = awake.match(/状態中、.*?EX上昇(?:を)?(\d+)アップ/);
@@ -1063,7 +1082,7 @@ export function parseUniqueStateSpec(card) {
     whileActiveEffects.push({ kind: 'self_ex_up', value: Number(mExUpActive[1]), label: `状态中 EX上昇+${mExUpActive[1]}` });
   }
   const mCtShortActive = awake.match(/状態中、.*?行動CT(\d+)[％%]短縮/);
-  if (mCtShortActive) {
+  if (mCtShortActive && !swordDance) {
     whileActiveEffects.push({ kind: 'self_ct_shorten', pct: Number(mCtShortActive[1]), label: `状态中 CT-${mCtShortActive[1]}%` });
   }
   const mCtDeltaActive = awake.match(/行動CT:(-?\d+)/);
@@ -1336,6 +1355,7 @@ export function parseUniqueStateSpec(card) {
     upgradeEx1,
     upgradeEx2,
     exitOnEx2Plus,
+    decOnEx2Plus: swordDance,
     decOnNormal,
     onEnterEffects,
     whileActiveEffects,
@@ -1374,6 +1394,17 @@ export function getMemberCounterSpec(card, skills = [], tierKey = 'C3') {
   if (!card || card.isSister) return null;
   const title = card.title || '';
   const name = card.name || '';
+  const key = card.key || `${name}|${title}`;
+  if (key === NEW_YEAR_PATER) {
+    const lv = newYearStartLevel(key, tierKey);
+    return { kind: 'ink_lv', label: '墨染LV', short: '初墨', max: 100, defaultOff: lv,
+      tip: `初始墨染LV（★${getEffectiveStar(tierKey)} 默认${lv}）。留空时开局淘春再前扩4格。手填为入场后等级，五路均分，余格从敌1起分配。` };
+  }
+  if (key === NEW_YEAR_KOUREI) {
+    const lv = newYearStartLevel(key, tierKey);
+    return { kind: 'renki', label: '練気', short: '初气', max: 100, defaultOff: lv,
+      tip: `初始練気（★${getEffectiveStar(tierKey)} 默认${lv}）。留空时开局剣舞另加30。手填为入场后的实际值。` };
+  }
   if (name === 'サーシャ' && title === '雨のち新春晴れ') {
     const ua = resolveCardStarAbility(card.key || `${name}|${title}`, tierKey);
     const startMochi = ua?.startSashaMochi || 0;
@@ -2790,6 +2821,10 @@ function simulateSteadyExCostReduceByBeat(beats, members, dbIndex, ctInterval, c
         }
 
         // Grant new exCostReduce buffs AFTER cast (so self "next EX" never applies to this same cast)
+        if (sk.cardKey === NEW_YEAR_KOUREI && sk.skill.startsWith('EX2') && ctx.newYearLevels[si] >= 80) {
+          costBuffs[si].push({ kind: 'exFlatReduce', value: sk.skill === 'EX2+' ? 50 : 30,
+            fromOtherAlly: false, remainingCt: null, usesLeft: 1 });
+        }
         for (const er of sk.loop.exCostReduce || []) {
           if (er.kind === 'ex2_per_ex1_use') continue;
           const scope = er.target?.scope || '';
@@ -3529,7 +3564,17 @@ export function analyzeSteadyLoop(dbIndex, team, loopConfig, damageEval = null, 
     steadyChargeCtx
   );
   const steadyInitCounters = resolveSlotInitialCounters(members, loopConfig);
+  // A theoretical repeating beat has no CT history of its own. Freeze only the
+  // configured opening resources here; live verification still plays every cast.
+  const newYearLevels = steadyInitCounters.map((counter, i) => {
+    const m = members[i];
+    const entering = m.startAwake || (m.uniqueState && m.initAwakeGauge >= m.uniqueState.maxGauge);
+    if (!entering || m.initCounter != null) return counter.value;
+    const bonus = counter.kind === 'renki' ? 30 : counter.kind === 'ink_lv' ? 20 : 0;
+    return Math.min(100, counter.value + bonus);
+  });
   const { beatCostBuffs, beatStealthAtAction, positionCostCaveats } = simulateSteadyExCostReduceByBeat(beats, members, dbIndex, ctInterval, {
+    newYearLevels,
     rush: steadyRush,
     fohActive: fohActive || steadyHealDriveOn,
     raidEnemies,
@@ -3573,7 +3618,7 @@ export function analyzeSteadyLoop(dbIndex, team, loopConfig, damageEval = null, 
     healDriveActive: steadyHealDriveOn,
     distinctAttrCount,
     initCounters: steadyInitCounters,
-    targetNotes: damageEval?.targetNotes ?? null,
+    targetNotes: damageEval?.enemyNotes?.[damageEval.defaultTargetNum - 1] ?? damageEval?.targetNotes ?? null,
     beatCasterCharged,
     beatStartCharged,
     beatChargeGranted,
@@ -3711,9 +3756,10 @@ export function analyzeSteadyLoop(dbIndex, team, loopConfig, damageEval = null, 
   const autoCtFlatDelta = [0, 0, 0, 0, 0];
   for (let i = 0; i < 5; i++) {
     const m = members[i];
-    if (!m.valid || !m.uniqueState || !m.startAwake) continue;
+    if (!m.valid || !m.uniqueState || !(m.startAwake || (m.cardKey === NEW_YEAR_KOUREI && m.initAwakeGauge >= 3))) continue;
     for (const ef of m.uniqueState.whileActiveEffects) {
       if (ef.kind === 'self_ex_up') autoExUpBuff[i] += ef.value;
+      else if (ef.kind === 'renki_ct' && newYearLevels[i] >= 25) autoCtShorten[i] += ef.pct;
       else if (ef.kind === 'self_ct_shorten') autoCtShorten[i] += ef.pct;
       else if (ef.kind === 'self_ct_delta') autoCtFlatDelta[i] += ef.delta;
     }
@@ -3762,7 +3808,8 @@ export function analyzeSteadyLoop(dbIndex, team, loopConfig, damageEval = null, 
         const basePct = cm.perDistinctMainAttr ? cm.perDistinctMainAttr * distinctMainAttrs : cm.pct;
         if (!basePct && !cm.condBonus) continue;
         const tgts = resolveLoopTargets(cm.target, act.slotIdx, members, dummyPos, activeIndices);
-        const effDur = cm.exDurationBonus ? Math.max(cm.durationCt || cycleCt, cm.exDurationBonus.durationCt) : cm.durationCt || cycleCt;
+        const effDur = sk.cardKey === NEW_YEAR_KOUREI && sk.skill === 'EX1' && newYearLevels[act.slotIdx] >= 25
+          ? 10 : cm.exDurationBonus ? Math.max(cm.durationCt || cycleCt, cm.exDurationBonus.durationCt) : cm.durationCt || cycleCt;
         const stacks = cm.once ? 1 : Math.max(1, Math.min(5, Math.floor(effDur / Math.max(1, cycleCt))));
         for (const ti of tgts) {
           let effPct = basePct;
@@ -3940,6 +3987,9 @@ export function analyzeSteadyLoop(dbIndex, team, loopConfig, damageEval = null, 
             costOverride: act.costOverride,
           });
           spent = costDetail.cost;
+          if (sk.cardKey === NEW_YEAR_PATER && sk.skill.startsWith('EX2') && newYearLevels[act.slotIdx] >= 90) {
+            skGain += sk.skill === 'EX2+' ? 40 : 20;
+          }
           for (const eg of sk.loop.exGain) {
             if (eg.kind === 'ex_refund') {
               if (eg.gate?.minRush != null && steadyRush < eg.gate.minRush) continue;
@@ -4511,6 +4561,9 @@ export function analyzeSteadyLoop(dbIndex, team, loopConfig, damageEval = null, 
     caveats.push(
       `ヒールドライブ（15CT）在「${tlInitHd === 'on' ? '开局15CT' : '自动'}」模式下为限时效果，到期后不再提供额外 +10 EX，理论周期不按常驻计入（已由 ${liveVerification.stepsVerified || 60} 步实跑逐拍追踪）。`
     );
+  }
+  if (members.some((m) => m.valid && [NEW_YEAR_PATER, NEW_YEAR_KOUREI].includes(m.cardKey))) {
+    caveats.push('稳态快检按开局墨染和練気估算。逐步扩张、40CT 到期、剣舞退态及实际减费请查看实时排轴。墨染 LV90 吸收按敌方可吸满 100 EX 估算。');
   }
   const vanishAwakeInCycle = members
     .filter((m, idx) => m?.valid && m.uniqueState?.maxExitsBeforeVanish > 0 && memberBeatIndices[idx].length > 0)
@@ -5095,6 +5148,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
     return {
       spec: u,
       gauge: initGauge,
+      ...(m.cardKey === NEW_YEAR_KOUREI ? { renki: rc.value } : {}),
       starInitGauge,
       maxGauge: effMaxGauge,
       active: initActive,
@@ -5215,6 +5269,22 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
   const collapse = { active: false, lv: 0, val: 0, remainingCt: 0, ownerIdx: -1 };
   const overRush = { active: false, remainingCt: 0, ownerIdx: -1 };
   const flameZone = { active: false, remainingCt: 0, ownerIdx: -1, frontLine: 14, procs: 0 };
+  // 墨染 and 焔界 share one zone. Preserve the last five fronts even while no
+  // ink is deployed so that the next transition can restore and extend them.
+  const inkOwner = members.findIndex((m) => m?.valid && m.cardKey === NEW_YEAR_PATER);
+  const inkFronts = inkOwner < 0 ? null : inkFrontsForLevel(resolvedInitCounters[inkOwner].value);
+  let inkRemainingCt = inkOwner < 0 ? 0 : 40;
+  const snapshotInk = () => inkRemainingCt > 0
+    ? { ownerIdx: inkOwner, remainingCt: inkRemainingCt, fronts: [...inkFronts], lv: inkLevel(inkFronts) }
+    : null;
+  // The manual sheet may be a copy of a specific step. Only the player's
+  // global choice feeds the axis. Apply each actor's enemy-count limit last.
+  const enemyCountGlobal = damageEval?.enemyCountGlobal ?? raidEnemies;
+  const defaultTargetNum = Math.min(enemyCountGlobal, damageEval?.defaultTargetNum ?? damageEval?.targetGlobalNum ?? 3);
+  const actorEnemyCounts = members.map((_, i) => damageEval?.charResults?.[i]?.enemyCount ?? enemyCountGlobal);
+  const targetNotesOf = (enemy) => damageEval?.enemyNotes?.[enemy - 1] ??
+    (enemy === defaultTargetNum ? damageEval?.targetNotes ?? '' : '');
+  const renkiOwner = members.findIndex((m) => m?.valid && m.cardKey === NEW_YEAR_KOUREI);
   const gluttonyFeast = { active: false, remainingCt: 0, ownerIdx: -1, stacks: [] }; // stacks: remainingCt[]
   const timedAwakeBuffStacks = []; // { slotIdx, skillName, remainingCt }
   const castEx2PlusCount = [0, 0, 0, 0, 0];
@@ -5225,9 +5295,13 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
   const skillUseCountsByKey = {};
   const initAwakeEvents = [];
   const enemyStatusApplications = { 萎縮: [], 混乱: [], 百合: [], 融解: [], 魔障: [], 帯電: [], ATKダウン: [] };
+  const currentLilyLanes = () => [...new Set(enemyStatusApplications.百合.flatMap((g) => g.lanes))].sort((a, b) => a - b);
   const getEnemyStatusCount = (statusKey) => {
     const arr = enemyStatusApplications[statusKey];
     if (!arr || arr.length === 0) return 0;
+    // Unpinned legacy EX1 loops estimate successive waves covering new enemies.
+    // With explicit EX1 targeting the actual union controls the four-enemy gate.
+    if (statusKey === '百合' && arr.some((g) => g.pinned)) return currentLilyLanes().length;
     let sum = 0;
     for (const item of arr) {
       if (item.remainingCt > 0) sum += item.enemiesAdded;
@@ -5449,6 +5523,8 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
       collapse: collapse.active ? { lv: collapse.lv, val: collapse.val, remainingCt: collapse.remainingCt } : null,
       overRush: overRush.active ? { remainingCt: overRush.remainingCt } : null,
       flameZone: flameZone.active ? { remainingCt: flameZone.remainingCt, frontLine: flameZone.frontLine } : null,
+      inkZone: snapshotInk(),
+      renki: uniqueStates[renkiOwner]?.renki ?? null,
       healDriveRemainingCt,
       gluttonyFeastStacks: gluttonyFeast.stacks.length,
       starCrystalEx,
@@ -5618,7 +5694,18 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
         overRush.active = true;
         overRush.remainingCt = orDur;
         notes.push(`オーバーラッシュ(${overRush.remainingCt}CT)`);
+      } else if (ef.kind === 'sword_dance') {
+        if (!isInit || m.initCounter == null) us.renki = Math.min(100, us.renki + 30);
+        notes.push(`練気${us.renki}`);
+      } else if (ef.kind === 'enter_ink_zone') {
+        flameZone.active = false;
+        if (!isInit || m.initCounter == null) {
+          for (let k = 0; k < inkFronts.length; k++) inkFronts[k] = Math.max(0, inkFronts[k] - 4);
+        }
+        inkRemainingCt = ef.durationCt;
+        notes.push(`墨染LV${inkLevel(inkFronts)}（${inkRemainingCt}CT）`);
       } else if (ef.kind === 'enter_flame_zone') {
+        inkRemainingCt = 0;
         const initFront = m.starAbility?.flameZoneInitFrontLine ?? 14;
         flameZone.ownerIdx = idx;
         flameZone.active = true;
@@ -5828,6 +5915,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
       return {
         name: us.spec.name,
         gauge: us.gauge,
+        ...(us.renki != null ? { renki: us.renki } : {}),
         max: us.maxGauge,
         active: us.active,
         vanished: us.vanished,
@@ -6081,6 +6169,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
     }
 
     totalCt += dt;
+    inkRemainingCt = Math.max(0, inkRemainingCt - dt);
     // Do not expire pre-battle initial buffs (e.g. 15CT Heal Drive) before step #1 even arrives;
     // advance global timed states on subsequent steps (step > 1) and keep 'always' Heal Drive permanently active.
     if (step > 1) advanceGlobalTimedStates(dt);
@@ -6211,6 +6300,9 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
     const posBefore = positions.map((p) => (p == null ? null : p));
     let arrived = validIndices.filter((i) => positions[i] === 0);
     const ovr = stepOverrides[step] || {};
+    const targetOverride = parseEnemyTarget(ovr.target);
+    const targetEnemy = Math.min(enemyCountGlobal, targetOverride ?? defaultTargetNum);
+    const inkTarget = Math.min(targetEnemy, actorEnemyCounts[inkOwner] ?? enemyCountGlobal);
     const stepStunnedEnemies =
       ovr.stunnedEnemies !== undefined && ovr.stunnedEnemies !== '' && ovr.stunnedEnemies !== null
         ? Math.max(0, Math.min(raidEnemies, Math.floor(Number(ovr.stunnedEnemies) || 0)))
@@ -6541,6 +6633,8 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
         actionLogs.push({
           orderPos,
           slotIdx: i,
+          targetEnemy: 0,
+          targetNotes: '',
           char: m.char,
           face: m.face,
           planned: plannedMap[i],
@@ -6609,6 +6703,8 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
 
       steps.push({
         step,
+        targetEnemy,
+        targetOverride,
         dt,
         totalCt,
         arrived: [...active],
@@ -6663,6 +6759,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
           collapse: collapse.active ? { lv: collapse.lv, val: collapse.val, remainingCt: collapse.remainingCt, ownerIdx: collapse.ownerIdx } : null,
           overRush: overRush.active ? { remainingCt: overRush.remainingCt, ownerIdx: overRush.ownerIdx } : null,
           flameZone: flameZone.active ? { remainingCt: flameZone.remainingCt, ownerIdx: flameZone.ownerIdx } : null,
+          inkZone: snapshotInk(),
           healDrive: healDriveRemainingCt > 0 ? { remainingCt: healDriveRemainingCt, ownerIdx: healDriveOwnerIdx } : null,
           gluttonyFeast:
             gluttonyFeast.active || gluttonyFeast.stacks.length > 0
@@ -6749,9 +6846,13 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
       const i = execOrder[orderPos];
       const m = members[i];
       const planned = plannedMap[i];
+      const actorTarget = Math.min(targetEnemy, actorEnemyCounts[i]);
       let executed = selectedActionMap[i];
       const us = uniqueStates[i];
       const wasAwakeAtCast = Boolean(us && us.active);
+      const renkiAtCast = us?.renki ?? null;
+      const inkZoneAtCast = snapshotInk();
+      const inkLvAtCast = inkZoneAtCast?.lv ?? 0;
       const wasGodAtCast = Boolean(m.god);
       const awakeTransitionsAtCast = us ? us.transitions : 0;
       const sashaMochiAtCast = i === sashaMochi.ownerIdx ? sashaMochi.count : null;
@@ -6764,6 +6865,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
       const rushBeforeAction = rush;
       let rushAtSkill = rush;
       let enemyStatusAtCast = null;
+      let lilyEnemiesAtCast = null;
       const healDriveActiveAtCast = healDriveRemainingCt > 0;
       let didCastHealEx = false;
 
@@ -6774,6 +6876,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
       if (us && us.active) {
         for (const we of us.spec.whileActiveEffects) {
           if (we.kind === 'self_ex_up') awakeExUp += we.value;
+          else if (we.kind === 'renki_ct' && renkiAtCast >= 25) awakeCtShorten += we.pct;
           else if (we.kind === 'self_ct_shorten') {
             awakeCtShorten += Math.max(0, we.pct + (m.starAbility?.awakeCtShortenDelta || 0));
           } else if (we.kind === 'self_ct_delta') awakeCtDelta += we.delta;
@@ -7155,13 +7258,16 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
                 ovr.stunBreak && Object.prototype.hasOwnProperty.call(ovr.stunBreak, i)
                   ? Boolean(ovr.stunBreak[i])
                   : null;
+              const paterEx1 = m.cardKey === NEW_YEAR_PATER && executed === 'EX1';
               hasOnEnemyStun = Boolean(
+                paterEx1 ||
                 sk.loop.returnPos?.gate?.onEnemyStun ||
                   (sk.loop.exGain || []).some((eg) => eg.gate?.onEnemyStun) ||
                   (sk.fullText && sk.fullText.includes('減少したスタンゲージ数×12の味方のEXゲージを回復'))
               );
               const stunBreakNow = stepStunOverride !== null ? stepStunOverride : assumeStunBreak;
               didStunBreak = hasOnEnemyStun && stunBreakNow;
+              if (paterEx1 && didStunBreak) skillReturnPos = { kind: 'match_front2' };
               if (sk.loop.returnPos) {
                 const rg = sk.loop.returnPos.gate;
                 let rpOk = true;
@@ -7286,7 +7392,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
                 selfEx1Uses: selfEx1Uses[i],
                 unisonCount: active.length,
                 unisonDistinctMainAttrs: new Set(active.map((ai) => members[ai]?.attribute).filter(Boolean)).size,
-                targetNotes: damageEval?.targetNotes ?? null,
+                targetNotes: targetNotesOf(actorTarget),
                 stealthAlliesAtCast,
               };
               if (isAtkBuffSkill(sk, castEffectCtx)) markSisterTrigger('atk_buff_ex_used');
@@ -7341,7 +7447,14 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
               }
               for (const g of collectSkillEnemyStatusGrants(sk, raidEnemies, castEffectCtx)) {
                 if (!enemyStatusApplications[g.key]) enemyStatusApplications[g.key] = [];
-                enemyStatusApplications[g.key].push({ enemiesAdded: g.enemiesAdded, remainingCt: g.durationCt });
+                const grant = { enemiesAdded: g.enemiesAdded, remainingCt: g.durationCt };
+                // Grants expire separately. A repeat hit refreshes the lane
+                // without extending the other lanes from the earlier cast.
+                if (g.key === '百合') {
+                  grant.pinned = targetOverride != null;
+                  grant.lanes = [1, 2, 3, 4, 5].filter((k) => calcHitMask(sk.range, actorTarget, actorEnemyCounts[i], k));
+                }
+                enemyStatusApplications[g.key].push(grant);
               }
               enemyStatusAtCast = {
                 萎縮: getEnemyStatusCount('萎縮'),
@@ -7352,6 +7465,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
                 帯電: getEnemyStatusCount('帯電'),
                 ATKダウン: getEnemyStatusCount('ATKダウン'),
               };
+              if (m.cardKey === 'ラファエロ|カリスマ藝術家') lilyEnemiesAtCast = currentLilyLanes();
               // リィベル|深淵書庫の管理者 EX1: 魔障が付与されている敵が5体以上の場合、自身の行動CT50％短縮（1CT）
               if (sk.title === '深淵書庫の管理者' && String(sk.skill || '').startsWith('EX1') && (enemyStatusAtCast.魔障 || 0) >= 5) {
                 buffs[i].push({ kind: 'ctShorten', value: 50, remainingCt: 1, source: `${m.char} ${executed}(魔障≥5)` });
@@ -7522,7 +7636,9 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
                   }
                   if (!effPct) continue;
                   const ctDur =
-                    cm.exDurationBonus && exGauge + spent >= cm.exDurationBonus.minEx
+                    m.cardKey === NEW_YEAR_KOUREI && executed === 'EX1' && renkiAtCast >= 25
+                      ? 10
+                      : cm.exDurationBonus && exGauge + spent >= cm.exDurationBonus.minEx
                       ? cm.exDurationBonus.durationCt
                       : cm.durationCt || 10;
                   buffs[ti].push({
@@ -7726,6 +7842,19 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
                   });
                 }
               }
+              // The current cast has already consumed its discounts. A new one
+              // survives normal/charge turns until the next successful EX.
+              if (m.cardKey === NEW_YEAR_KOUREI && executed.startsWith('EX2') && renkiAtCast >= 80) {
+                const value = executed === 'EX2+' ? 50 : 30;
+                buffs[i].push({ kind: 'exFlatReduce', value, fromOtherAlly: false, remainingCt: null,
+                  usesLeft: 1, source: `${m.char} ${executed}` });
+                skGainNotes.push(`下次EX减费${value}`);
+              }
+              if (m.cardKey === NEW_YEAR_PATER && executed.startsWith('EX2') && inkLvAtCast >= 90) {
+                const gainInk = executed === 'EX2+' ? 40 : 20;
+                skillOnlyExGain += gainInk;
+                skGainNotes.push(`墨染LV${inkLvAtCast} 吸EX+${gainInk}`);
+              }
               applyChargeGrants('normal', loopGateCtx, targetCtx);
               // Priority self Super Charge (e.g. 聖沙|サマーエクラエル `2回行動まで・優先発動`) consumes 1 action at the end of this casting turn, leaving 1 action for next turn!
               if (prioritySelfChargeGranted) {
@@ -7808,6 +7937,13 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
                 });
               }
               // Post-skill counter updates:
+              if (m.cardKey === NEW_YEAR_KOUREI) {
+                us.renki = Math.min(100, renkiAtCast + (executed === 'EX1' ? 5 : 10));
+              }
+              if (m.cardKey === NEW_YEAR_PATER && inkZoneAtCast) {
+                const lane = inkTarget - 1;
+                inkFronts[lane] = Math.max(0, inkFronts[lane] - (executed === 'EX2+' ? 8 : 5));
+              }
               // 1) サーシャ|雨のち新春晴れ: EX1/EX2 -> 新春晴餅+1 (max 10); EX2+ -> 新春晴餅-3 (min 0)
               if (i === sashaMochi.ownerIdx) {
                 if (executed.startsWith('EX2+')) {
@@ -7954,7 +8090,11 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
       // Check awake/unique state exit (EX2+ used or normal attack decrements gauge to 0)
       if (us && us.active) {
         let shouldExit = false;
-        if (us.spec.exitOnEx2Plus && executed.startsWith('EX2+')) {
+        if (us.spec.decOnEx2Plus && executed.startsWith('EX2+')) {
+          us.gauge = Math.max(0, us.gauge - 1);
+          shouldExit = us.gauge === 0;
+          if (shouldExit) us.renki = Math.max(0, us.renki - 50);
+        } else if (us.spec.exitOnEx2Plus && executed.startsWith('EX2+')) {
           shouldExit = true;
         } else if (us.spec.decOnNormal && didNormalAttack) {
           us.gauge = Math.max(0, us.gauge - 1);
@@ -8019,6 +8159,9 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
       actionLogs.push({
         orderPos,
         slotIdx: i,
+        targetEnemy: didNormalAttack ? actorTarget : 0,
+        targetNotes: didNormalAttack ? targetNotesOf(actorTarget) : '',
+        enemyCount: actorEnemyCounts[i],
         char: m.char,
         face: m.face,
         planned,
@@ -8036,6 +8179,8 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
         rushBeforeAction,
         rushAtSkill: executed !== '普攻' && executed !== '蓄力' && executed !== '待機' ? rushAtSkill : rush,
         wasAwakeAtCast,
+        ...(inkOwner >= 0 ? { inkZoneAtCast, inkLvAtCast, inkTarget } : {}),
+        ...(renkiAtCast != null ? { renkiAtCast, renkiAfterSkill: us.renki, swordDanceAfterSkill: us.active } : {}),
         wasGodAtCast,
         awakeTransitionsAtCast,
         sashaMochiAtCast,
@@ -8045,6 +8190,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
         delusionLvAtCast,
         cravingLvAtCast,
         enemyStatusAtCast,
+        ...(lilyEnemiesAtCast ? { lilyEnemiesAtCast } : {}),
         wasCharged: skillWasCharged,
         wasSuperCharged: skillWasSuperCharged,
         attackedWithCharge: wasChargedNow,
@@ -8128,6 +8274,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
       (a) => a.executed !== '蓄力' && a.executed !== '待機' && a.executed !== 'Unison'
     ).length;
     const didUnisonAttack = !allCharge && isUnison && unisonAttackCount >= 2;
+    const unisonInkZone = snapshotInk();
     let stepUnisonRushGain = 0;
     if (didUnisonAttack && isMemberRaidAdvNow(leaderIdx)) {
       const rushBeforeUnison = rush;
@@ -8153,6 +8300,9 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
         delta = Math.max(0, rushTensGained);
       } else if (cr.kind === 'ct_1_unison_4') {
         if (isUnison && !allCharge) delta = cr.unisonGain;
+      } else if (cr.kind === 'lead_unison') {
+        if (didUnisonAttack && leaderIdx === ui && actionLogs.some((a) => a.slotIdx === ui &&
+          a.executed !== '蓄力' && a.executed !== '待機' && a.executed !== 'Unison')) delta = 1;
       } else if (cr.kind === 'self_unison') {
         if (isUnison && !allCharge && active.includes(ui)) delta = 1;
       } else if (cr.kind === 'any_ally_unison') {
@@ -8409,8 +8559,13 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
       .join(',');
     const curAwakeSig =
       uniqueStates
-        .map((u) => {
+        .map((u, i) => {
           if (!u) return '-';
+          if (i === inkOwner) return `i${u.gauge}:${inkRemainingCt}:${inkFronts.join(',')}`;
+          if (u.renki != null) {
+            const discount = buffs[i].filter((b) => b.kind === 'exFlatReduce' && b.usesLeft > 0).reduce((n, b) => n + b.value, 0);
+            return `k${+u.active}:${u.gauge}:${u.renki}:${discount}`;
+          }
           const limEf = u.spec.onEnterEffects.find((e) => e.maxProcs > 0);
           const procSig = limEf ? `p${Math.min(limEf.maxProcs, u.effectProcs[limEf.kind] || 0)}` : '';
           const exitSig = u.spec.maxExitsBeforeVanish ? `x${u.exits}` : '';
@@ -8429,6 +8584,8 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
       nBombBefore,
       nBombEX,
       step,
+      targetEnemy,
+      targetOverride,
       dt,
       totalCt,
       arrived: [...active],
@@ -8480,6 +8637,8 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
         collapse: collapse.active ? { lv: collapse.lv, val: collapse.val, remainingCt: collapse.remainingCt, ownerIdx: collapse.ownerIdx } : null,
         overRush: overRush.active ? { remainingCt: overRush.remainingCt, ownerIdx: overRush.ownerIdx } : null,
         flameZone: flameZone.active ? { remainingCt: flameZone.remainingCt, ownerIdx: flameZone.ownerIdx } : null,
+        inkZone: snapshotInk(),
+        unisonInkZone,
         healDrive: healDriveRemainingCt > 0 ? { remainingCt: healDriveRemainingCt, ownerIdx: healDriveOwnerIdx } : null,
         gluttonyFeast:
           gluttonyFeast.active || gluttonyFeast.stacks.length > 0
@@ -8804,6 +8963,8 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
       perSlot: resolvedInitCounters,
       sisterPriorTriggers,
     },
+    enemyCountGlobal,
+    defaultTargetNum,
     initEx: steps[0]?.exBefore ?? exGauge,
     initRushFromEnchants,
     raidAdvRushInfo: {
@@ -8851,6 +9012,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
       collapse: collapse.active ? { lv: collapse.lv, val: collapse.val, remainingCt: collapse.remainingCt, ownerIdx: collapse.ownerIdx } : null,
       overRush: overRush.active ? { remainingCt: overRush.remainingCt, ownerIdx: overRush.ownerIdx } : null,
       flameZone: flameZone.active ? { remainingCt: flameZone.remainingCt, ownerIdx: flameZone.ownerIdx } : null,
+      inkZone: snapshotInk(),
       healDrive: healDriveRemainingCt > 0 ? { remainingCt: healDriveRemainingCt, ownerIdx: healDriveOwnerIdx } : null,
       gluttonyFeast:
         gluttonyFeast.active || gluttonyFeast.stacks.length > 0
@@ -8885,7 +9047,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
  * (including `cap: 0` when one sub-effect has expired while another is still alive).
  */
 export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], maxRecords = 30, targetStepNum = null, damageStateOpt = null) {
-  const { targetNotes } = resolveEnemyTargets(damageStateOpt);
+  const defaults = resolveEnemyTargets(damageStateOpt);
   const nextRecs = [];
   const seenKeys = new Set();
   const stateLabels = [];
@@ -8903,6 +9065,8 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
     else evalIdx = Math.max(0, Math.min(steps.length - 1, wanted - 1));
   }
   const evalSt = evalIdx >= 0 ? steps[evalIdx] : null;
+  const evalTarget = evalSt?.targetEnemy ?? defaults.targetGlobalNum;
+  const globalEnemies = tlRes?.enemyCountGlobal ?? defaults.enemyCountGlobal;
   const evalStep = evalSt?.step ?? 0;
   const evalCt = evalSt?.totalCt ?? 0;
   const members = tlRes?.members || [];
@@ -8910,16 +9074,34 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
   const initCounters = tlRes?.initCounters || null;
   const validSlotIndices = members.map((m, idx) => (m?.valid ? idx : -1)).filter((idx) => idx >= 0);
 
-  const pushRec = (char, face, skill, uses = 1, overrides = {}, kind = 'ex', syncMeta = null) => {
+  // A manual row has one enemy mask. Split only skills with directed enemy
+  // effects; keep all-enemy effects and ordinary party buffs aggregated.
+  const groupCastsByTarget = (sk, casts) => {
+    const effect = sk?.effects?.find((e) => ['标记', '易伤', '别枠被伤'].includes(e.type));
+    const range = effect && resolveEffectDebuffRange(sk, effect);
+    if (!range || range === '全体') return new Map([['自动', casts]]);
+    const groups = new Map();
+    for (const cast of casts) {
+      const enemyCount = Math.min(globalEnemies, cast.enemyCount ?? globalEnemies);
+      const target = [1, 2, 3, 4, 5].filter((k) => calcHitMask(range, cast.targetEnemy, enemyCount, k))
+        .map((k) => `敌${k}`).join('/');
+      if (!groups.has(target)) groups.set(target, []);
+      groups.get(target).push(cast);
+    }
+    return groups;
+  };
+
+  const pushRec = (char, face, skill, uses = 1, overrides = {}, kind = 'ex', syncMeta = null, target = '自动') => {
     const k = `${char}|${face}|${skill}`;
     if (!dbIndex.skillByKey.has(k)) return false;
-    if (seenKeys.has(k)) return false;
+    const rowKey = target === '自动' ? k : `${k}|${target}`;
+    if (seenKeys.has(rowKey)) return false;
     if (nextRecs.length >= maxRecords) {
       truncated = true;
       return false;
     }
-    seenKeys.add(k);
-    nextRecs.push({ char, face, skill, uses, target: '自动', overrides, _syncSource: 'exloop', ...(syncMeta ? { _syncMeta: syncMeta } : {}) });
+    seenKeys.add(rowKey);
+    nextRecs.push({ char, face, skill, uses, target, overrides, _syncSource: 'exloop', ...(syncMeta ? { _syncMeta: syncMeta } : {}) });
     if (kind === 'state') stateLabels.push(uses === 0 && /^天啓LV\d+$/.test(skill) ? '天啓LV0' : skill);
     else if (kind === 'sister') sisterLabels.push(`${face}(主动×${uses})`);
     else if (kind === 'sister_passive') sisterLabels.push(`${face}(被动累计)`);
@@ -8988,6 +9170,9 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
 
   // Evaluate whether a specific cast-time buff effect slot actually activated (matching evaluateDynamicEffectParams gates!)
   const isCastEffectConditionMet = (sk, eff, cast) => {
+    if (sk.cardKey === NEW_YEAR_PATER || sk.cardKey === NEW_YEAR_KOUREI) {
+      return newYearEffectValue(sk, eff, cast.inkLv, cast.renki) > 0;
+    }
     const title = sk.title || '';
     const baseSkill = String(sk.skill || '').replace(/（强化）$/, '');
     if (title === 'ヴァンプキャット' && baseSkill === 'EX2' && eff.slot === 2) {
@@ -9067,7 +9252,7 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
     if (title === '降誕の聖夜竜' && baseSkill.startsWith('EX2') && eff.slot === 2) {
       const rawIsEnh = String(cast.rawExecuted || sk.skill || '').endsWith('（强化）');
       if (rawIsEnh) return true;
-      return targetNotes !== '' && targetNotes >= 23;
+      return cast.targetNotes !== '' && cast.targetNotes >= 23;
     }
     if (title === '皇妃に仕える剣' && baseSkill.startsWith('EX2') && eff.type === '标记') {
       const validMembers = members.filter((mm) => mm?.valid);
@@ -9153,7 +9338,11 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
         const cal = String(x.eff.caliber || '');
         const isAutoAcc = cal.includes('累加型') && !cal.includes('基准') && cal.includes('自発動');
         const slotPriorAcc = x.aliveCasts[0]?.slotIdx >= 0 ? initCounters?.perSlot?.[x.aliveCasts[0].slotIdx]?.priorAccSeq || 0 : 0;
-        if (isAutoAcc && (slotPriorAcc > 0 || (x.aliveCasts[0].seq || 1) > 1)) {
+        if ((sk.cardKey === NEW_YEAR_PATER || sk.cardKey === NEW_YEAR_KOUREI) && x.eff.refKind === 'single') {
+          // Preserve the actual eligible casts, including EX1 layers on either side of 練気50.
+          const sum = x.aliveCasts.reduce((n, c) => n + newYearEffectValue(sk, x.eff, c.inkLv, c.renki), 0);
+          overrides[x.slot] = { ...overrides[x.slot], val: sum / x.aliveCasts.length };
+        } else if (isAutoAcc && (slotPriorAcc > 0 || (x.aliveCasts[0].seq || 1) > 1)) {
           const capV = x.eff.cap || 0;
           const sumInc = x.aliveCasts.reduce((acc, c) => {
             const effSeq = (c.seq || 1) + slotPriorAcc;
@@ -9316,6 +9505,7 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
       list.push({
         stepIdx: si,
         step: st.step,
+        targetEnemy: st.targetEnemy ?? defaults.targetGlobalNum,
         ct: st.totalCt,
         slotIdx: -1,
         seq: list.length + 1,
@@ -9337,6 +9527,9 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
       const castMeta = {
         stepIdx: si,
         step: st.step,
+        targetEnemy: a.targetEnemy ?? st.targetEnemy ?? defaults.targetGlobalNum,
+        targetNotes: a.targetNotes ?? defaults.enemyNotes[(a.targetEnemy ?? st.targetEnemy ?? defaults.targetGlobalNum) - 1],
+        enemyCount: a.enemyCount,
         ct: st.totalCt,
         orderPos: a.orderPos != null ? a.orderPos : 0,
         slotIdx: a.slotIdx,
@@ -9348,6 +9541,8 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
         selfEx2Uses: slotEx2Seen[a.slotIdx],
         awakeTransitions: a.awakeTransitionsAtCast ?? 0,
         sashaMochi: a.sashaMochiAtCast ?? null,
+        inkLv: a.inkLvAtCast ?? 0,
+        renki: a.renkiAtCast ?? 0,
         burstLv: a.burstLvAtCast ?? null,
         bellLv: a.bellLvAtCast ?? null,
         reincarnationLv: a.reincarnationLvAtCast ?? null,
@@ -9396,6 +9591,14 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
     if (!sk) continue;
     const spec = computeAliveSkillSpec(sk, casts);
     if (spec.maxAlive > 0) {
+      const groups = groupCastsByTarget(sk, casts);
+      if (!groups.has('自动')) {
+        spec.groupedEntries = [];
+        for (const [target, group] of groups) {
+          const alive = computeAliveSkillSpec(sk, group);
+          if (alive.maxAlive > 0) spec.groupedEntries.push({ target, uses: alive.maxAlive, overrides: alive.overrides });
+        }
+      }
       // Preserve exact per-layer cumulative bonus when earlier ラクシャ triggers expired (or prior trigger count > 0)
       if (sisName === 'ラクシャ') {
         const aliveCasts = casts.filter((c) => evalCt - c.ct >= 0 && evalCt - c.ct < 15);
@@ -9505,6 +9708,7 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
       if (Array.isArray(spec.groupedEntries) && spec.groupedEntries.length > 0) {
         const firstG = spec.groupedEntries[0];
         const firstRec = { ...r, uses: firstG.uses, overrides: { ...(r.overrides || {}), ...firstG.overrides } };
+        if (firstG.target) firstRec.target = firstG.target;
         if (firstG.syncMeta) firstRec._syncMeta = firstG.syncMeta;
         nextRecs.push(firstRec);
         for (let gi = 1; gi < spec.groupedEntries.length; gi++) {
@@ -9518,7 +9722,7 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
             face: r.face,
             skill: 'アクティブ',
             uses: g.uses,
-            target: '自动',
+            target: g.target || '自动',
             overrides: g.overrides,
             _syncSource: 'exloop',
           };
@@ -9552,7 +9756,7 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
           face: sisName,
           skill: 'アクティブ',
           uses: g.uses,
-          target: '自动',
+          target: g.target || '自动',
           overrides: g.overrides,
           _syncSource: 'exloop',
         };
@@ -9585,15 +9789,17 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
     // Heal Drive gives each eligible cast its own 25CT ATK layer. It can outlive 賀正状態
     // and can expire before the skill's other effects. Keep both counts on a single row.
     const isHeal = members[casts[0]?.slotIdx]?.profession === 'ヒール' && resolveSkillHealSpec(sk);
-    const healDriveUses = isHeal
-      ? casts.filter((c) => c.isHealEx && c.healDriveActive && evalCt - c.ct >= 0 && evalCt - c.ct < 25).length
-      : 0;
-    const spec = computeAliveSkillSpec(sk, casts, healDriveUses);
-    if (spec.maxAlive > 0) {
-      const [char, face, skill] = key.split('|');
-      pushRec(char, face, skill, spec.maxAlive, spec.overrides, 'ex', isHeal ? { healDriveUses } : null);
-    } else if (spec.hasEffects) {
-      expiredSkipped++;
+    for (const [target, group] of groupCastsByTarget(sk, casts)) {
+      const healDriveUses = isHeal
+        ? group.filter((c) => c.isHealEx && c.healDriveActive && evalCt - c.ct >= 0 && evalCt - c.ct < 25).length
+        : 0;
+      const spec = computeAliveSkillSpec(sk, group, healDriveUses);
+      if (spec.maxAlive > 0) {
+        const [char, face, skill] = key.split('|');
+        pushRec(char, face, skill, spec.maxAlive, spec.overrides, 'ex', isHeal ? { healDriveUses } : null, target);
+      } else if (spec.hasEffects) {
+        expiredSkipped++;
+      }
     }
   }
 
@@ -9749,6 +9955,7 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
     ? {
         evalStep,
         evalCt,
+        target: `敌${evalTarget}`,
         unisonLeader: (evalSt.leaderIdx != null ? evalSt.leaderIdx : 0) + 1,
         unisonRush: evalSt.rushAfter ?? 0,
         slots: [0, 1, 2, 3, 4].map((si) => {
@@ -9814,8 +10021,20 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
               syncedExtraHits = 3;
             }
           }
+          const ink = act && 'inkZoneAtCast' in act ? act.inkZoneAtCast : evalSt.awakeSnapshot?.inkZone;
+          const us = evalSt.uniqueStateAfter?.[si];
           return {
             acting: acting ? '是' : '否',
+            ...(Array.isArray(act?.lilyEnemiesAtCast) && skill.startsWith('EX2') ? {
+              syncedLily: { skill, lanes: [...act.lilyEnemiesAtCast],
+                beforeSlots: evalSt.actions.filter((a) => a.orderPos < act.orderPos).map((a) => a.slotIdx) },
+            } : {}),
+            ...(m?.cardKey === NEW_YEAR_PATER ? {
+              inkLv: ink?.lv ?? 0, inkFronts: ink ? [...ink.fronts] : null,
+            } : {}),
+            ...(m?.cardKey === NEW_YEAR_KOUREI ? {
+              renki: act?.renkiAtCast ?? us?.renki ?? 0, swordDance: Boolean(act?.wasAwakeAtCast ?? us?.active),
+            } : {}),
             skill,
             rush: act?.rushAtSkill ?? evalSt.rushAfter ?? 0,
             overheal: Math.max(0, Math.round(hpAtCast - 100)),
@@ -9832,10 +10051,35 @@ export function buildSyncedSkillRecords(dbIndex, tlRes, existingRecords = [], ma
       }
     : null;
 
+  // The leader, later allies and the unison may attack different ink coverage.
+  // Store the five fronts at each moment, never the player's enemy notes.
+  if (damageSnapshot && evalSt.awakeSnapshot?.unisonInkZone) {
+    const pater = evalSt.actions.find((a) => a.inkZoneAtCast && members[a.slotIdx]?.cardKey === NEW_YEAR_PATER);
+    if (pater) {
+      const ink = pater.inkZoneAtCast;
+      damageSnapshot.slots[pater.slotIdx].syncedInk = {
+        target: pater.inkTarget, fronts: [...ink.fronts],
+        unison: [...evalSt.awakeSnapshot.unisonInkZone.fronts],
+        casts: damageSnapshot.slots.map((slot, i) => {
+          const a = evalSt.actions.find((x) => x.slotIdx === i);
+          return { key: members[i]?.cardKey || '', acting: slot.acting === '是',
+            skill: slot.skill === '仅普攻' ? '' : slot.skill, beforePater: a?.orderPos < pater.orderPos,
+            fronts: [...(a?.inkZoneAtCast ?? ink).fronts] };
+        }),
+      };
+    }
+  }
+
   // A damage-only notesRate cast has no Buff record. Sync its actual action snapshot
   // without erasing the player's own entries or treating idle/failed EX steps as casts.
   const notesRateOnly = Boolean(damageSnapshot && !evalSt.isWaitStep && !exCount && !stateLabels.length && !sisterLabels.length &&
     damageSnapshot.slots.some((slot, i) => slot.acting === '是' && dbIndex.skillByKey.get(`${members[i].cardKey}|${slot.skill}`)?.notesRate));
-  const records = notesRateOnly ? (existingRecords || []).filter((r) => r._syncSource !== 'exloop').slice(0, maxRecords) : nextRecs;
-  return { records, exCount, stateLabels, sisterLabels, truncated, evalStep, evalCt, expiredSkipped, damageSnapshot, notesRateOnly };
+  const inkOnly = Boolean(damageSnapshot && !evalSt.isWaitStep && !exCount && !stateLabels.length && !sisterLabels.length &&
+    damageSnapshot.slots.some((slot, i) => slot.acting === '是' && members[i].cardKey === NEW_YEAR_PATER && slot.skill === 'EX1'));
+  const targetOnly = Boolean(damageSnapshot && evalSt.targetOverride && !evalSt.isWaitStep && !exCount &&
+    !stateLabels.length && !sisterLabels.length && !notesRateOnly && !inkOnly &&
+    evalSt.actions.some((a) => a.targetEnemy > 0 && !a.failReason));
+  const records = notesRateOnly || inkOnly || targetOnly
+    ? (existingRecords || []).filter((r) => r._syncSource !== 'exloop').slice(0, maxRecords) : nextRecs;
+  return { records, exCount, stateLabels, sisterLabels, truncated, evalStep, evalCt, expiredSkipped, damageSnapshot, notesRateOnly, inkOnly, targetOnly };
 }

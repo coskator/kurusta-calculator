@@ -18,6 +18,7 @@ import {
   resolveMemberEquipment,
 } from '../engine/constants.js';
 import { isAbyssMember, parseSisterLoopSpec } from '../engine/exLoopEngine.js';
+import { NEW_YEAR_KOUREI, NEW_YEAR_PATER } from '../engine/damageEngine.js';
 import { renderSisterPickerButton } from './sisterPicker.js';
 import { renderAbyssSettings } from './gearView.js';
 
@@ -580,6 +581,88 @@ export function renderTeamPage(ctx) {
   `;
 }
 
+// Shared by the damage and skill pages. Manual values are per team and per slot.
+export function renderNewYearConditions(res, state) {
+  const live = Boolean(res.timelineEval);
+  const rows = [];
+  for (const s of res.partyMeta.slots) {
+    if (!s.validCard || (s.cardKey !== NEW_YEAR_PATER && s.cardKey !== NEW_YEAR_KOUREI)) continue;
+    const ds = state.damage.slots[s.index];
+    const act = s.timelineAction;
+    const input = (field, value, label) =>
+      live
+        ? `<span class="ny-stat-pill"><span>${label}</span><b class="mono">${value}</b></span>`
+        : `<label class="ny-inline-input"><span>${label}</span><input class="num-sm" type="number" inputmode="numeric" min="0" max="100" step="1" data-dmg-slot="${s.index}" data-field="${field}" placeholder="${value}" value="${esc(ds[field] ?? '')}"></label>`;
+    if (s.cardKey === NEW_YEAR_PATER) {
+      const zone = live && act && 'inkZoneAtCast' in act ? act.inkZoneAtCast : res.inkZone;
+      const lv = zone?.lv ?? 0;
+      const plus = s.activeSkill?.skill === 'EX2+';
+      const weak = plus && res.partyMeta.distinctProfessions >= 4;
+      const lane = act?.inkTarget || res.inkTarget || res.targetGlobalNum;
+      const tierChip = (req, text) =>
+        `<span class="ny-tier-chip${lv >= req ? ' is-on' : ''}"><b>LV${req}</b>${text}</span>`;
+      const frontsLine = live
+        ? `施放前起点 <span class="mono">${zone?.fronts.join(' / ') || '—'}</span> · 步末 ${res.inkZone ? `<b>LV${res.inkZone.lv}</b>（余 ${res.inkZone.remainingCt}CT）` : '未展开'}`
+        : '留空随星级，EX2+ 计入淘春前扩；只填 LV 时五路均分，余格从敌1起分配。可用空格分隔五个起点。';
+      rows.push(`<article class="ny-cond-card is-ink" data-ink-slot="${s.index}">
+        <div class="ny-cond-head">
+          <div class="ny-cond-id">
+            <span class="ny-slot-tag">${s.index + 1}</span>
+            <strong>パテル</strong>
+            <span class="badge ${zone ? 'badge-purple' : 'badge-muted'}">${zone ? `敌${lane} 起点 ${zone.fronts[lane - 1]}` : '墨染未展开'}</span>
+          </div>
+          <div class="ny-cond-controls">
+            ${input('inkLv', lv, '墨染LV')}
+            ${live ? '' : `<label class="ny-inline-input" title="五路分别填写展开起点（0～20），会自动计算墨染LV"><span>五路起点</span><input class="ny-fronts-inp" type="text" data-dmg-slot="${s.index}" data-field="inkFronts" placeholder="${zone?.fronts.join(' ') || '已被焔界覆盖'}" value="${Array.isArray(ds.inkFronts) ? esc(ds.inkFronts.join(' ')) : ''}"></label>`}
+          </div>
+        </div>
+        <div class="ny-tier-row">
+          ${tierChip(30, '加攻 +300%')}
+          ${tierChip(60, 'EX2/2+ 强化 3000% / 4200%')}
+          ${tierChip(90, '回 20 / 40 EX（按敌方可吸满 100 EX 估算）')}
+          ${plus ? `<span class="ny-tier-chip${weak ? ' is-on' : ''}"><b>${res.partyMeta.distinctProfessions}职业</b>${weak ? `敌${lane} 弱点 1CT` : '未达4种无弱点'}</span>` : ''}
+        </div>
+        <div class="ny-cond-foot">${frontsLine}${res.syncedInk ? ` · 同步墨染：出手 LV ${res.syncedInk.casts.map((c, i) => res.partyMeta.slots[i].isUnisonParticipant ? c.lv : '—').join(' / ')} / 合击 LV ${res.syncedInk.unison.lv}（手改后按手填值）` : ''}</div>
+      </article>`);
+    } else if (s.swordDance) {
+      const { renki, active, atk, critChance, ctShorten } = s.swordDance;
+      const plus = s.activeSkill?.skill === 'EX2+';
+      const tierChip = (req, text) =>
+        `<span class="ny-tier-chip${renki >= req ? ' is-on' : ''}"><b>≥${req}</b>${text}</span>`;
+      const stateDesc = live
+        ? `施放时練気 ${renki}`
+        : '留空随星级，剣舞入场 +30，手填为施放时实际值';
+      const danceDesc = active
+        ? `剣舞生效：自身 CT −${ctShorten}% · ATK +${atk}% · 暴击率 +${critChance}%（是否暴击按伤害页设置）`
+        : '领队合击 3 格进入剣舞，EX2+ 每次耗 1 格，退态練気 −50';
+      rows.push(`<article class="ny-cond-card is-renki" data-renki-slot="${s.index}">
+        <div class="ny-cond-head">
+          <div class="ny-cond-id">
+            <span class="ny-slot-tag">${s.index + 1}</span>
+            <strong>煌嶺</strong>
+            ${live
+              ? `<span class="badge ${active ? 'badge-gold' : 'badge-muted'}">${active ? '剣舞中' : '通常状态'}</span>`
+              : `<label class="ny-check-pill${active ? ' is-on' : ''}"><input type="checkbox" data-dmg-slot="${s.index}" data-field="swordDance" ${active ? 'checked' : ''} ${ds.skill === 'EX2+' && s.acting ? 'disabled' : ''}><span>剣舞（EX2→EX2+）</span></label>`}
+          </div>
+          <div class="ny-cond-controls">
+            ${input('renki', renki, '練気')}
+            <span class="badge ${plus ? 'badge-gold' : 'badge-muted'} mono">EX2+ · 練気 × 60%${plus ? ` = ${renki * 60}%` : ''}</span>
+          </div>
+        </div>
+        <div class="ny-tier-row">
+          ${tierChip(25, 'EX1 CT10CT · EX2加攻 +300%')}
+          ${tierChip(50, 'EX1加攻 375% · EX2暴伤 +20%')}
+          ${tierChip(80, '下次EX减费 30 / 50')}
+        </div>
+        <div class="ny-cond-foot">${stateDesc} · ${danceDesc}</div>
+      </article>`);
+    }
+  }
+  return rows.length
+    ? `<section class="ny-cond-grid${rows.length === 1 ? ' is-single' : ''}" aria-label="墨染与練気">${rows.join('')}</section>`
+    : '';
+}
+
 export function renderSkillsPage(ctx) {
   const { dbIndex, state, timelineForDamage } = ctx;
   const isTlMode = state.damage.sourceMode === 'timeline' && Boolean(ctx.damageEval?.timelineEval);
@@ -969,6 +1052,7 @@ export function renderSkillsPage(ctx) {
       </div>
     </div>
 
+    ${renderNewYearConditions(evalRef, state)}
     ${mainSkillCardHtml}
 
     <div class="card">
