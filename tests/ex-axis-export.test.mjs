@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { buildDbIndex, evaluateDamage } from '../src/engine/damageEngine.js';
+import { buildDbIndex, evaluateDamage, evaluateTimelineDamage } from '../src/engine/damageEngine.js';
+import { simulateTimeline } from '../src/engine/exLoopEngine.js';
+import { evaluateRaidScore } from '../src/engine/raidEngine.js';
 import { createDefaultState } from '../src/state.js';
 import { buildExAxisExportModel, renderExAxisToCanvas, sanitizeAxisFilename } from '../src/ui/exAxisExport.js';
 
@@ -95,6 +97,19 @@ test('buildExAxisExportModel extracts all steps, party/Sister cards, chart point
     assert.ok(r.badges.some((b) => b.text.startsWith('気')), `step #${r.step} missing renki badge`);
     assert.equal(r.sisBadges.length, 2, `step #${r.step} missing S1/S2 gauge badges`);
   }
+
+  // Expected damage & raid score preview matches live engines identically
+  const tl = simulateTimeline(dbIndex, team, state.exLoop, evalBase, state.raid);
+  const expectedDmg = evaluateTimelineDamage(dbIndex, state, tl, state.damage.timelineEvalStep, { includeStepSummaries: true });
+  const expectedScore = evaluateRaidScore(expectedDmg, state.score);
+  assert.ok(model.damagePreview);
+  assert.equal(model.damagePreview.grandTotalExp, expectedDmg.totals.grandTotalExp);
+  assert.equal(model.damagePreview.axisGrandTotal, expectedDmg.timelineEval.axisGrandTotal);
+  assert.ok(model.damagePreview.actors.length > 0);
+  assert.ok(model.scorePreview);
+  assert.equal(model.scorePreview.total, expectedScore.total);
+  const sumParts = model.scorePreview.breakdown.reduce((a, b) => a + (b.value || 0), 0);
+  assert.equal(sumParts, expectedScore.total);
 });
 
 test('renderExAxisToCanvas draws both dark/light themes cleanly and handles empty/compact modes', () => {
@@ -135,25 +150,29 @@ test('renderExAxisToCanvas draws both dark/light themes cleanly and handles empt
       assert.ok(dim.pixelHeight > 1000 && dim.pixelHeight <= 14000);
       const texts = canvas.calls.filter((c) => c[0] === 'fillText').map((c) => c[1]);
       assert.ok(texts.some((t) => t.includes('クルスタ EX 循环排轴图')));
+      assert.ok(texts.some((t) => t.includes('期望伤害预览')));
+      assert.ok(texts.some((t) => t.includes('期望总力战分数预览')));
       assert.ok(texts.includes('#1'));
       assert.ok(texts.includes('#16'));
     }
   }
 
-  // Compact mode (no party, no chart) is strictly shorter than full mode
+  // Compact mode (no damage/score, no party, no chart) is strictly shorter than full mode
   const fullModel = buildExAxisExportModel({
     dbIndex,
     state,
     evalBase,
-    options: { theme: 'dark', includeParty: true, includeChart: true, includeDetails: false },
+    options: { theme: 'dark', includeDamageScore: true, includeParty: true, includeChart: true, includeDetails: false },
   });
   const compactModel = buildExAxisExportModel({
     dbIndex,
     state,
     evalBase,
-    options: { theme: 'dark', includeParty: false, includeChart: false, includeDetails: false },
+    options: { theme: 'dark', includeDamageScore: false, includeParty: false, includeChart: false, includeDetails: false },
   });
+  assert.equal(compactModel.damagePreview, null);
+  assert.equal(compactModel.scorePreview, null);
   const dimFull = renderExAxisToCanvas(fullModel, createMockCanvas());
   const dimCompact = renderExAxisToCanvas(compactModel, createMockCanvas());
-  assert.ok(dimCompact.logicalHeight < dimFull.logicalHeight - 250);
+  assert.ok(dimCompact.logicalHeight < dimFull.logicalHeight - 400);
 });

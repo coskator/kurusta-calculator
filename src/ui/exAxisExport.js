@@ -7,9 +7,10 @@ import {
   EX_GAUGE_MAX,
   formatSisterBaseAtkBadge,
 } from '../engine/constants.js';
+import { evaluateTimelineDamage } from '../engine/damageEngine.js';
 import { resolveEnemyTargets } from '../engine/enemyNotes.js';
 import { buildLoopMembers, isAbyssMember, simulateTimeline } from '../engine/exLoopEngine.js';
-import { resolveRaidTimelinePlan } from '../engine/raidEngine.js';
+import { evaluateRaidScore, resolveRaidTimelinePlan } from '../engine/raidEngine.js';
 
 const AXIS_EXP_CIRCLED_NUMS = ['①', '②', '③', '④', '⑤'];
 const AXIS_EXP_PROF_SHORT = { アタック: 'ATK', ディフェンス: 'DEF', ヒール: 'HEAL', スピード: 'SPD', サポート: 'SUP' };
@@ -126,6 +127,21 @@ function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
 }
 
+function axisExpFmtInt(n) {
+  if (n == null || !Number.isFinite(Number(n))) return '-';
+  return Math.round(Number(n)).toLocaleString('en-US');
+}
+
+function axisExpFmtDmg(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v)) return '-';
+  const abs = Math.abs(v);
+  if (abs >= 1e12) return `${(v / 1e12).toFixed(2)}兆`;
+  if (abs >= 1e8) return `${(v / 1e8).toFixed(2)}亿`;
+  if (abs >= 1e4) return `${(v / 1e4).toFixed(1)}万`;
+  return Math.round(v).toLocaleString('en-US');
+}
+
 export function sanitizeAxisFilename(teamName, steps) {
   const safeTeam = String(teamName || 'team')
     .trim()
@@ -180,6 +196,7 @@ export function buildExAxisExportModel({ dbIndex, state, evalBase, members: preM
   const includeDetails = options.includeDetails != null ? Boolean(options.includeDetails) : Boolean(loopCfg.showStepDetails);
   const includeParty = options.includeParty !== false;
   const includeChart = options.includeChart !== false;
+  const includeDamageScore = options.includeDamageScore !== false;
   const theme = options.theme === 'light' || options.theme === 'dark' ? options.theme : state.theme === 'light' ? 'light' : 'dark';
 
   const raidAdvInfo = timeline.raidAdvRushInfo || { enabled: false, adv1: '', adv2: '', memberIsAdv: [true, true, true, true, true] };
@@ -618,6 +635,93 @@ export function buildExAxisExportModel({ dbIndex, state, evalBase, members: preM
     };
   });
 
+  // Live Expected Damage & Raid Score Preview (exact same engines as Damage & Score pages)
+  let damagePreview = null;
+  let scorePreview = null;
+  if (includeDamageScore && rows.length > 0) {
+    const liveDamageEval = evaluateTimelineDamage(dbIndex, state, timeline, state.damage?.timelineEvalStep, {
+      includeStepSummaries: true,
+    });
+    const tlEval = liveDamageEval?.timelineEval || {};
+    const totals = liveDamageEval?.totals || {};
+    const actors = (liveDamageEval?.charResults || [])
+      .filter((c) => c?.slot?.validCard && (c.slot.acting || c.skillExp > 0 || c.normalExp > 0))
+      .map((c) => ({
+        slotLabel: AXIS_EXP_CIRCLED_NUMS[c.index] || '',
+        char: c.slot.char || '',
+        skill: c.slot.rawSkill || c.slot.timelineAction || '普攻',
+        skillExp: c.skillExp || 0,
+        normalExp: c.normalExp || 0,
+        totalExp: (c.skillExp || 0) + (c.normalExp || 0),
+        atkPct: Math.round((c.atkMult || 0) * 100),
+        critDmgPct: Math.round(c.critPct || 0),
+      }));
+    const peakStep = tlEval.peakStep
+      ? {
+          step: tlEval.peakStep.step,
+          totalCt: tlEval.peakStep.totalCt,
+          grandTotalExp: tlEval.peakStep.grandTotalExp || 0,
+        }
+      : null;
+
+    damagePreview = {
+      evalStep: tlEval.evalStep ?? rows[rows.length - 1].step,
+      evalCt: tlEval.evalCt ?? rows[rows.length - 1].totalCt,
+      targetEnemy: liveDamageEval?.targetGlobalNum ?? enemies.defaultTargetNum,
+      grandTotalExp: totals.grandTotalExp || 0,
+      skillExp: totals.skillExp || 0,
+      normalExp: totals.normalExp || 0,
+      unisonExp: totals.unisonExp || 0,
+      axisGrandTotal: tlEval.axisGrandTotal || 0,
+      peakStep,
+      liveBuffCount: tlEval.liveBuffCount || 0,
+      actors,
+    };
+
+    const sc = state.score || {};
+    const scoreRes = evaluateRaidScore(liveDamageEval, sc);
+    const byKey = new Map((scoreRes.items || []).map((it) => [it.key, it.value]));
+    const sumVals = (keys) => {
+      let s = 0;
+      for (const k of keys) {
+        const v = byKey.get(k);
+        if (typeof v !== 'number' || !Number.isFinite(v)) return null;
+        s += v;
+      }
+      return s;
+    };
+    const roundLabel = (sc.round || state.raid?.round || 'r1').toUpperCase();
+    const paramTags = [
+      roundLabel,
+      `过关 ${sc.clearSec ?? '-'}s`,
+      `MaxRush ${sc.maxRush ?? 0}`,
+      `行动 ${sc.actionCount ?? '-'}`,
+      `Break ×${scoreRes.breakCount ?? '-'}`,
+      `OH ${Number(sc.overheal) === 1 ? '×3' : '×1'}`,
+    ];
+    if (sc.maxDmgOverride !== '' && sc.maxDmgOverride != null) {
+      paramTags.push('手动最大伤');
+    }
+    scorePreview = {
+      round: roundLabel,
+      total: scoreRes.total,
+      validRound: scoreRes.validRound,
+      error: scoreRes.errors?.[0] || (!scoreRes.validRound ? '分数 Round 未设置' : ''),
+      hpSum: scoreRes.hpSum || 0,
+      maxDmg: scoreRes.maxDmg,
+      overkillDmg: scoreRes.overkillDmg,
+      paramTags,
+      breakdown: [
+        { label: '最大伤害分', value: byKey.get('maxDmg') ?? null, tone: 'gold' },
+        { label: 'Overkill 分', value: byKey.get('overkill') ?? null, tone: 'purple' },
+        { label: 'HP 分数', value: byKey.get('hp') ?? null, tone: 'green' },
+        { label: 'Break 分', value: byKey.get('break') ?? null, tone: 'blue' },
+        { label: '基础+挑战', value: sumVals(['base', 'challenges']), tone: 'muted' },
+        { label: '时间/Rush/行动等', value: sumVals(['time', 'rush', 'rocket', 'unison', 'rumble', 'actions']), tone: 'muted' },
+      ],
+    };
+  }
+
   return {
     meta: {
       teamName: team.name || '当前阵容',
@@ -630,8 +734,10 @@ export function buildExAxisExportModel({ dbIndex, state, evalBase, members: preM
       raidSummary,
       filename: sanitizeAxisFilename(team.name, sum.totalSteps ?? rows.length),
     },
-    options: { theme, includeParty, includeChart, includeDetails },
+    options: { theme, includeParty, includeChart, includeDetails, includeDamageScore },
     kpis,
+    damagePreview,
+    scorePreview,
     members: memberCards,
     sisters: sisterCards,
     chart: { initEx: timeline.initEx, points: chartPoints },
@@ -736,11 +842,12 @@ function wrapDetailLines(ctx, detailLines, maxW, maxLinesPerItem = 2) {
 }
 
 export function renderExAxisToCanvas(model, canvasEl) {
-  const { options, meta, kpis, members, sisters, chart, rows } = model;
+  const { options, meta, kpis, damagePreview, scorePreview, members, sisters, chart, rows } = model;
   const pal = AXIS_EXP_PALETTES[options.theme === 'light' ? 'light' : 'dark'];
   const includeParty = options.includeParty !== false;
   const includeChart = options.includeChart !== false;
   const includeDetails = Boolean(options.includeDetails);
+  const hasDamageScore = Boolean(options.includeDamageScore !== false && damagePreview && scorePreview);
 
   const logicalW = includeDetails ? 1520 : 1280;
   const pad = 26;
@@ -766,6 +873,21 @@ export function renderExAxisToCanvas(model, canvasEl) {
 
   // 2. KPI strip height
   const kpiH = 66;
+
+  // 2.5 Expected Damage & Raid Score dual preview section height
+  let dmgScoreSectionH = 0;
+  let scoreParamLayout = null;
+  const dmgCardW = Math.round((innerW - 12) * 0.54);
+  const scoreCardW = innerW - 12 - dmgCardW;
+  if (hasDamageScore) {
+    mCtx.font = `600 10px ${AXIS_EXP_FONT_SANS}`;
+    const spItems = scorePreview.paramTags.map((txt) => ({ text: txt, width: measurePillWidth(mCtx, txt, 6) }));
+    scoreParamLayout = layoutFlowItems(mCtx, spItems, scoreCardW - 28, 5, 18, 4);
+    const dmgActorsCount = Math.max(1, Math.min(5, damagePreview.actors.length));
+    const dmgNeedH = 98 + dmgActorsCount * 22 + 12;
+    const scoreNeedH = 82 + scoreParamLayout.totalH + 10 + 3 * 22 + 14;
+    dmgScoreSectionH = Math.max(dmgNeedH, scoreNeedH);
+  }
 
   // 3. Party & Sister strip height
   const hasAnySister = sisters.some((s) => s.valid);
@@ -816,6 +938,7 @@ export function renderExAxisToCanvas(model, canvasEl) {
     headerH +
     gapSec +
     kpiH +
+    (dmgScoreSectionH ? gapSec + dmgScoreSectionH : 0) +
     (partySectionH ? gapSec + partySectionH : 0) +
     (chartSectionH ? gapSec + chartSectionH : 0) +
     gapSec +
@@ -959,6 +1082,221 @@ export function renderExAxisToCanvas(model, canvasEl) {
   });
 
   y += kpiH + gapSec;
+
+  // ==================== 2.5 EXPECTED DAMAGE & RAID SCORE PREVIEW ====================
+  if (hasDamageScore) {
+    const dx = pad;
+    const sx = pad + dmgCardW + 12;
+
+    // --- Left Card: Expected Damage Preview ---
+    drawRoundRect(ctx, dx, y, dmgCardW, dmgScoreSectionH, 11);
+    ctx.fillStyle = pal.bgCard;
+    ctx.fill();
+    ctx.strokeStyle = pal.border;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.save();
+    drawRoundRect(ctx, dx, y, dmgCardW, dmgScoreSectionH, 11);
+    ctx.clip();
+    const dmgBarGrad = ctx.createLinearGradient(dx, y, dx + dmgCardW, y);
+    dmgBarGrad.addColorStop(0, pal.accent);
+    dmgBarGrad.addColorStop(1, pal.purple);
+    ctx.fillStyle = dmgBarGrad;
+    ctx.fillRect(dx, y, dmgCardW, 2.5);
+    ctx.restore();
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = pal.text;
+    ctx.font = `700 12.5px ${AXIS_EXP_FONT_SANS}`;
+    ctx.fillText('期望伤害预览（实时CT）', dx + 14, y + 19);
+
+    const evalTag = `评估步 #${damagePreview.evalStep} · T${damagePreview.evalCt} · 敌${damagePreview.targetEnemy}`;
+    ctx.font = `600 10px ${AXIS_EXP_FONT_MONO}`;
+    const evalTagW = measurePillWidth(ctx, evalTag, 7);
+    drawPill(ctx, dx + dmgCardW - 14 - evalTagW, y + 10, 18, evalTag, axisExpToneColors(pal, 'purple'), {
+      font: `600 10px ${AXIS_EXP_FONT_MONO}`,
+      padX: 7,
+      radius: 9,
+    });
+
+    // Hero damage number + breakdown pills
+    ctx.fillStyle = pal.accent;
+    ctx.font = `800 22px ${AXIS_EXP_FONT_MONO}`;
+    const dmgHeroStr = axisExpFmtDmg(damagePreview.grandTotalExp);
+    ctx.fillText(dmgHeroStr, dx + 14, y + 48);
+    const dmgHeroW = ctx.measureText(dmgHeroStr).width;
+
+    let dpx = dx + 24 + dmgHeroW;
+    const dmgSplitPills = [
+      { text: `技能 ${axisExpFmtDmg(damagePreview.skillExp)}`, tone: 'purple' },
+      { text: `普攻 ${axisExpFmtDmg(damagePreview.normalExp)}`, tone: 'blue' },
+    ];
+    if (damagePreview.unisonExp > 0) {
+      dmgSplitPills.push({ text: `合击 ${axisExpFmtDmg(damagePreview.unisonExp)}`, tone: 'gold' });
+    }
+    for (const sp of dmgSplitPills) {
+      ctx.font = `700 10px ${AXIS_EXP_FONT_MONO}`;
+      const sw = measurePillWidth(ctx, sp.text, 6);
+      if (dpx + sw <= dx + dmgCardW - 12) {
+        dpx += drawPill(ctx, dpx, y + 39, 19, sp.text, axisExpToneColors(pal, sp.tone), {
+          font: `700 10px ${AXIS_EXP_FONT_MONO}`,
+          padX: 6,
+          radius: 5,
+        }) + 5;
+      }
+    }
+
+    // Axis total + peak step subtitle
+    ctx.fillStyle = pal.textMuted;
+    ctx.font = `500 10.5px ${AXIS_EXP_FONT_SANS}`;
+    const peakTxt = damagePreview.peakStep
+      ? `峰值 #${damagePreview.peakStep.step}(T${damagePreview.peakStep.totalCt}): ${axisExpFmtDmg(damagePreview.peakStep.grandTotalExp)}`
+      : '';
+    const dmgMetaLine = [
+      `精确 ${axisExpFmtInt(damagePreview.grandTotalExp)}`,
+      `全轴累计 ${axisExpFmtDmg(damagePreview.axisGrandTotal)}`,
+      peakTxt,
+      `Buff ${damagePreview.liveBuffCount}层`,
+    ]
+      .filter(Boolean)
+      .join(' ｜ ');
+    ctx.fillText(truncateText(ctx, dmgMetaLine, dmgCardW - 28), dx + 14, y + 73);
+
+    // Subtle divider before acting breakdown
+    ctx.strokeStyle = pal.borderSubtle;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(dx + 14, y + 87);
+    ctx.lineTo(dx + dmgCardW - 14, y + 87);
+    ctx.stroke();
+
+    // Per-acting-slot expected damage rows
+    const actList = damagePreview.actors.slice(0, 5);
+    if (actList.length === 0) {
+      ctx.fillStyle = pal.textMuted;
+      ctx.font = `500 11px ${AXIS_EXP_FONT_SANS}`;
+      ctx.fillText('评估步暂无出伤行动', dx + 14, y + 106);
+    } else {
+      actList.forEach((a, ai) => {
+        const ay = y + 96 + ai * 22;
+        drawRoundRect(ctx, dx + 14, ay, dmgCardW - 28, 19, 5);
+        ctx.fillStyle = pal.bgSub;
+        ctx.fill();
+
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = pal.text;
+        ctx.font = `700 11px ${AXIS_EXP_FONT_SANS}`;
+        const namePart = `${a.slotLabel} ${a.char}`;
+        ctx.fillText(truncateText(ctx, namePart, 130), dx + 20, ay + 9.5);
+
+        const skTone = a.skill.startsWith('EX2') ? 'purple' : a.skill.startsWith('EX1') ? 'blue' : 'muted';
+        drawPill(ctx, dx + 154, ay + 2, 15, a.skill, axisExpToneColors(pal, skTone), {
+          font: `700 9.5px ${AXIS_EXP_FONT_MONO}`,
+          padX: 5,
+          radius: 4,
+        });
+
+        ctx.fillStyle = pal.textMuted;
+        ctx.font = `500 10px ${AXIS_EXP_FONT_MONO}`;
+        ctx.fillText(`ATK ${a.atkPct}% · 暴伤 ${a.critDmgPct}%`, dx + 212, ay + 9.5);
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = pal.text;
+        ctx.font = `700 11px ${AXIS_EXP_FONT_MONO}`;
+        const dmgStr =
+          a.skillExp > 0 && a.normalExp > 0
+            ? `${axisExpFmtDmg(a.totalExp)} (技${axisExpFmtDmg(a.skillExp)}+普${axisExpFmtDmg(a.normalExp)})`
+            : axisExpFmtDmg(a.totalExp);
+        ctx.fillText(truncateText(ctx, dmgStr, dmgCardW - 380), dx + dmgCardW - 20, ay + 9.5);
+      });
+    }
+
+    // --- Right Card: Expected Raid Score Preview ---
+    drawRoundRect(ctx, sx, y, scoreCardW, dmgScoreSectionH, 11);
+    ctx.fillStyle = pal.bgCard;
+    ctx.fill();
+    ctx.strokeStyle = pal.border;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.save();
+    drawRoundRect(ctx, sx, y, scoreCardW, dmgScoreSectionH, 11);
+    ctx.clip();
+    const scBarGrad = ctx.createLinearGradient(sx, y, sx + scoreCardW, y);
+    scBarGrad.addColorStop(0, pal.gold);
+    scBarGrad.addColorStop(1, pal.amber);
+    ctx.fillStyle = scBarGrad;
+    ctx.fillRect(sx, y, scoreCardW, 2.5);
+    ctx.restore();
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = pal.text;
+    ctx.font = `700 12.5px ${AXIS_EXP_FONT_SANS}`;
+    ctx.fillText('期望总力战分数预览', sx + 14, y + 19);
+
+    const roundPill = `${scorePreview.round} · 实时联动`;
+    ctx.font = `700 10px ${AXIS_EXP_FONT_MONO}`;
+    const roundPillW = measurePillWidth(ctx, roundPill, 7);
+    drawPill(ctx, sx + scoreCardW - 14 - roundPillW, y + 10, 18, roundPill, axisExpToneColors(pal, 'gold'), {
+      font: `700 10px ${AXIS_EXP_FONT_MONO}`,
+      padX: 7,
+      radius: 9,
+    });
+
+    // Hero Score
+    ctx.textAlign = 'left';
+    ctx.fillStyle = scorePreview.total != null ? pal.gold : pal.red;
+    ctx.font = `800 22px ${AXIS_EXP_FONT_MONO}`;
+    const scoreHeroStr = scorePreview.total != null ? axisExpFmtInt(scorePreview.total) : scorePreview.error || '参数不完整';
+    ctx.fillText(truncateText(ctx, scoreHeroStr, scoreCardW - 28), sx + 14, y + 48);
+
+    ctx.fillStyle = pal.textMuted;
+    ctx.font = `500 10.5px ${AXIS_EXP_FONT_SANS}`;
+    const scMetaStr = `联动伤害 ${axisExpFmtDmg(scorePreview.maxDmg)} ｜ 5人基础HP和 ${axisExpFmtInt(scorePreview.hpSum)}`;
+    ctx.fillText(truncateText(ctx, scMetaStr, scoreCardW - 28), sx + 14, y + 71);
+
+    // Score param pills
+    const spY = y + 83;
+    ctx.font = `600 10px ${AXIS_EXP_FONT_SANS}`;
+    for (const pi of scoreParamLayout.placed) {
+      drawPill(ctx, sx + 14 + pi.x, spY + pi.y, 18, pi.text, {
+        fg: pal.textSub,
+        bg: pal.bgSub,
+        bd: pal.border,
+      }, { font: `600 10px ${AXIS_EXP_FONT_SANS}`, padX: 6, radius: 5 });
+    }
+
+    // 2x3 Score breakdown mini-grid
+    const gridTop = spY + scoreParamLayout.totalH + 8;
+    const cellGapX = 8;
+    const cellW = (scoreCardW - 28 - cellGapX) / 2;
+    scorePreview.breakdown.forEach((it, bi) => {
+      const col = bi % 2;
+      const row = Math.floor(bi / 2);
+      const bx = sx + 14 + col * (cellW + cellGapX);
+      const by = gridTop + row * 22;
+      drawRoundRect(ctx, bx, by, cellW, 19, 5);
+      ctx.fillStyle = pal.bgSub;
+      ctx.fill();
+
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = pal.textMuted;
+      ctx.font = `600 10px ${AXIS_EXP_FONT_SANS}`;
+      ctx.fillText(it.label, bx + 7, by + 9.5);
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = it.value != null ? axisExpToneColors(pal, it.tone).fg : pal.red;
+      ctx.font = `700 10.5px ${AXIS_EXP_FONT_MONO}`;
+      ctx.fillText(it.value != null ? axisExpFmtInt(it.value) : '-', bx + cellW - 7, by + 9.5);
+    });
+
+    y += dmgScoreSectionH + gapSec;
+  }
 
   // ==================== 3. PARTY & SISTER STRIP ====================
   if (includeParty) {
@@ -1566,6 +1904,7 @@ export function openExAxisExportModal({ dbIndex, state, evalBase, showToast }) {
 
   const opts = {
     theme: state.theme === 'light' ? 'light' : 'dark',
+    includeDamageScore: true,
     includeParty: true,
     includeChart: true,
     includeDetails: Boolean(state.exLoop?.showStepDetails),
@@ -1584,6 +1923,7 @@ export function openExAxisExportModal({ dbIndex, state, evalBase, showToast }) {
   </header>
   <div class="axis-exp-controls">
     <div class="axis-exp-opts">
+      <label class="axis-exp-check"><input type="checkbox" name="includeDamageScore" ${opts.includeDamageScore ? 'checked' : ''}><span>含期望伤害与总力分数</span></label>
       <label class="axis-exp-check"><input type="checkbox" name="includeParty" ${opts.includeParty ? 'checked' : ''}><span>含阵容与 Sister</span></label>
       <label class="axis-exp-check"><input type="checkbox" name="includeChart" ${opts.includeChart ? 'checked' : ''}><span>含 EX 曲线</span></label>
       <label class="axis-exp-check"><input type="checkbox" name="includeDetails" ${opts.includeDetails ? 'checked' : ''}><span>含步末明细</span></label>
@@ -1617,7 +1957,8 @@ export function openExAxisExportModal({ dbIndex, state, evalBase, showToast }) {
 
   dialog.addEventListener('change', (ev) => {
     const t = ev.target;
-    if (t.name === 'includeParty') opts.includeParty = Boolean(t.checked);
+    if (t.name === 'includeDamageScore') opts.includeDamageScore = Boolean(t.checked);
+    else if (t.name === 'includeParty') opts.includeParty = Boolean(t.checked);
     else if (t.name === 'includeChart') opts.includeChart = Boolean(t.checked);
     else if (t.name === 'includeDetails') opts.includeDetails = Boolean(t.checked);
     else if (t.name === 'theme') opts.theme = t.value === 'light' ? 'light' : 'dark';
