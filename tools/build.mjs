@@ -26,6 +26,7 @@ const MODULE_ORDER = [
   'ui/sisterFilters.js',
   'ui/sisterPicker.js',
   'ui/exLoopView.js',
+  'ui/exAxisExport.js',
   'ui/damageView.js',
   'ui/teamSkillView.js',
   'ui/raidLibView.js',

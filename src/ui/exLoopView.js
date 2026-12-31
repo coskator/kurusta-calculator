@@ -1354,6 +1354,7 @@ export function renderExLoopPage(ctx) {
             <button class="btn btn-xs btn-primary" id="btn-jump-to-damage-ct" title="按本排轴的真实 CT 持续时间与出手顺位立即核算 Buff 覆盖与伤害">🎯 实时CT算伤</button>
             <button class="btn btn-xs btn-primary" id="btn-jump-to-raid" title="将本排轴最后一动对齐总力战削盾的「盾后 1CT」并立即查看削盾结果">🛡️ 同步看削盾</button>
             <button class="btn btn-xs btn-gold" id="btn-sync-tl-to-skills" title="同步 EX 技能次数 + 元素の星紋/各类觉醒状态 Buff + 已触发 Sister 主动技到技能表">✨ 同步到技能表</button>
+            <button class="btn btn-xs ex-export-img-btn" id="btn-export-ex-axis-img" aria-haspopup="dialog" title="将当前 EX 循环排轴（含全部步数、阵容、Sister 与 EX 曲线）导出为高清 PNG 分享图，支持预览、复制与下载"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><rect x="1.8" y="3" width="12.4" height="10" rx="2"/><circle cx="5.6" cy="6.6" r="1.2"/><path d="M2.4 11.4l3.2-3 2.4 2.2 2.4-2.5 3.2 3.3"/></svg><span>导出轴图</span></button>
           </div>
         </div>
         <div class="tl-target-bar">

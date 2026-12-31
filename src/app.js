@@ -41,6 +41,7 @@ import {
   upgradeLegacyCardEnchants,
 } from './state.js';
 import { renderExLoopPage, renderExTracePopoverHtml } from './ui/exLoopView.js';
+import { closeExAxisExportModal, openExAxisExportModal } from './ui/exAxisExport.js';
 import { closeSisterPicker, openSisterPicker } from './ui/sisterPicker.js';
 import { bindSearchInput } from './ui/searchInput.js';
 import { renderDamagePage } from './ui/damageView.js';
@@ -250,6 +251,7 @@ export function bootApp(db) {
     clearTimeout(liveNumTimer);
     liveNumTimer = null;
     closeSisterPicker();
+    closeExAxisExportModal();
     applyTheme();
     if (persist) persistState();
 
@@ -704,6 +706,11 @@ export function bootApp(db) {
     if (btn.id === 'btn-toggle-step-details') {
       state.exLoop.showStepDetails = !state.exLoop.showStepDetails;
       render();
+      return;
+    }
+    if (btn.id === 'btn-export-ex-axis-img') {
+      const evalBase = evaluateDamage(dbIndex, state);
+      openExAxisExportModal({ dbIndex, state, evalBase, showToast });
       return;
     }
     if (btn.id === 'btn-toggle-step-ct') {
@@ -2707,6 +2714,7 @@ export function bootApp(db) {
   // Android hardware/gesture back button handler
   let lastBackPressAt = 0;
   window.addEventListener('kurusta-back', () => {
+    if (closeExAxisExportModal()) return;
     if (closeSisterPicker()) return;
     if (pinnedExStep != null || exPopoverEl.classList.contains('is-open')) {
       hideExPopover();
