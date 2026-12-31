@@ -1046,7 +1046,27 @@ export function renderExLoopPage(ctx) {
         if (st.extraStates?.renki != null) {
           const before = st.actions.find((a) => a.renkiAtCast != null)?.renkiAtCast;
           const after = st.extraStates.renki;
-          statusTags.push(`<span class="badge badge-gold" title="施放前 → 步末練気。EX2+ 按施放前練気 × 60%">気${before != null && before !== after ? before + '→' : ''}${after}</span>`);
+          statusTags.push(`<span class="badge badge-gold" style="font-size:10px;padding:0 4px" title="施放前 → 步末練気。EX2+ 按施放前練気 × 60%">気${before != null && before !== after ? before + '→' : ''}${after}</span>`);
+        }
+        if (hasInk) {
+          const inkAfterZone = st.awakeSnapshot?.inkZone || null;
+          const inkBefore = (st.actions || []).find((a) => a.inkLvAtCast != null)?.inkLvAtCast;
+          const prevInkLv = st.step > 1 ? (timeline.steps[st.step - 2]?.awakeSnapshot?.inkZone?.lv ?? 0) : 0;
+          const inkAfter = inkAfterZone?.lv ?? 0;
+          const inkMiles = [];
+          if (inkAfter >= 30) inkMiles.push('LV30加攻+300%');
+          if (inkAfter >= 60) inkMiles.push('LV60强化');
+          if (inkAfter >= 90) inkMiles.push('LV90吸EX');
+          if (inkAfter >= 100) inkMiles.push('全覆盖·晕伤+30%');
+          const inkChanged = inkBefore != null && inkBefore !== inkAfter;
+          const inkTip = inkAfterZone
+            ? `墨染 LV${inkChanged ? `${inkBefore}→` : ''}${inkAfter}（余 ${inkAfterZone.remainingCt}CT · 五路起点 ${inkAfterZone.fronts.join('/')}）${inkMiles.length ? ` · ${inkMiles.join(' / ')}` : ''}`
+            : prevInkLv > 0
+            ? `墨染已消退（上步 LV${prevInkLv} → 本步未展开）`
+            : '墨染未展开';
+          statusTags.push(
+            `<span class="badge ${inkAfterZone ? 'badge-purple' : 'badge-muted'}" style="font-size:10px;padding:0 4px" data-tl-ink-badge="${st.step}" title="${esc(inkTip)}">墨${inkChanged ? `${inkBefore}→` : ''}${inkAfter}</span>`
+          );
         }
         if (st.starMark) statusTags.push(`<span class="badge badge-gold" style="font-size:10px;padding:0 4px" title="元素の星紋 LV${st.starMark.lv}（刻印${st.starMark.seals}/5，余${st.starMark.remainingCt}CT）${st.starMark.lv >= 4 ? ' · 已解锁ルヴィネ EX2/2+ 吸EX' : ' · 需LV4解锁吸EX'}">⭐LV${st.starMark.lv}</span>`);
         if ((tl.fohActive === false || (st.partyHpPctAfter != null && st.partyHpPctAfter < 300)) && st.partyHpPctAfter != null) {

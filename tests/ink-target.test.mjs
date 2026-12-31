@@ -421,5 +421,19 @@ test('Max ink stays in the summary. Quick mode shows covered lanes with no numer
     }
   }
   const other = run(party([sasha], ['EX2'], {})).html(true);
-  assert.doesNotMatch(other, /btn-tl-ink-picker|data-tl-ink-lane=/);
+  assert.doesNotMatch(other, /btn-tl-ink-picker|data-tl-ink-lane=|data-tl-ink-badge=/);
+});
+
+test('Right RUSH/Sister column shows live per-step ink level badges with transitions', () => {
+  const s = party([pater], ['EX1'], { 1: { target: '敌3' } });
+  s.exLoop.members[0].initCounter = 20;
+  const markup = run(s).html(false);
+  const badges = [...markup.matchAll(/<span[^>]*data-tl-ink-badge="(\d+)"[^>]*>([^<]+)<\/span>/g)];
+  assert.equal(badges.length, 6);
+  assert.match(badges[0][2], /^墨20→\d+$/);
+  const sMax = party([pater], ['EX1'], { 1: { target: '敌3' } });
+  sMax.exLoop.members[0].initCounter = 100;
+  const maxBadges = [...run(sMax).html(false).matchAll(/<span[^>]*data-tl-ink-badge="(\d+)"[^>]*>([^<]+)<\/span>/g)];
+  assert.equal(maxBadges.length, 6);
+  assert.equal(maxBadges[0][2], '墨100');
 });
