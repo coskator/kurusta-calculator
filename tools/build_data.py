@@ -17,6 +17,7 @@ if __package__:
     from .web_rules import apply_web_rules
     from .balance_20261228 import apply_balance
     from .new_cards_20270101 import add_new_year_cards, add_new_year_skills
+    from .new_sisters_20270101 import add_new_year_sisters, add_new_year_sister_skills, sister_rows
 else:
     from data_io import DATA_DIR, REF_DIR, choose_workbook, indexed, nfc, project_metadata, read_json, require, same_keys, write_candidate
     from data_sources import PROFESSIONS, cost_key, load_caches, load_catalog, load_workbook_libraries, wiki_key
@@ -24,6 +25,7 @@ else:
     from web_rules import apply_web_rules
     from balance_20261228 import apply_balance
     from new_cards_20270101 import add_new_year_cards, add_new_year_skills
+    from new_sisters_20270101 import add_new_year_sisters, add_new_year_sister_skills, sister_rows
 
 
 def _strip_balanced_parens(text: str) -> str:
@@ -906,6 +908,8 @@ def build_records(workbook, data_dir=DATA_DIR, ref_dir=REF_DIR):
     names, panels, equipment, wiki_ua_by_key, costs, sources = load_caches(data_dir, cards_xl)
     sources = {"excelBaseline": workbook.name, **sources, "newCards20270101": new_year["source"]}
     bwiki_cards_zh, bwiki_sisters_zh = names["cards"], names["sisters"]
+    new_sisters = add_new_year_sisters(cards_xl, bwiki_sisters_zh, data_dir)
+    sources["newSisters20270101"] = {name: item["notice"] for name, item in new_sisters.items()}
     cards = []
     for card_key, rdata in cards_xl.items():
         name, title = card_key.split("|")
@@ -990,8 +994,8 @@ def build_records(workbook, data_dir=DATA_DIR, ref_dir=REF_DIR):
 
     # Also build Sister details lookup (normalize newlines in names & look up race from dict)
     sisters = []
-    races_map = sister_raw["races"]
-    for row in sister_raw["rows"]:
+    races_map = {**sister_raw["races"], **{name: item["race"] for name, item in new_sisters.items()}}
+    for row in [*sister_raw["rows"], *sister_rows(new_sisters)]:
         row = [nfc(value) for value in row]
         sis_name = re.sub(r"\s+", "", row[1])
         passive_txt = (row[4] or "").strip()
@@ -1211,6 +1215,7 @@ def build_records(workbook, data_dir=DATA_DIR, ref_dir=REF_DIR):
         })
 
     add_new_year_skills(new_year, card_index, skills, costs, parse_loop_effects)
+    add_new_year_sister_skills(new_sisters, card_index, sisters, skills)
     apply_web_rules(cards, skills, sisters)
     sources["balance"] = apply_balance(cards, skills, data_dir, parse_loop_effects)
     return {"sources": sources, "cards": cards, "skills": skills, "sisters": sisters}

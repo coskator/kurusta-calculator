@@ -48,13 +48,14 @@ function renderInkBreakdown(res, damage) {
       <div class="dmg-note-rates">${res.unison.enemies.slice(0, res.enemyCountGlobal).map(pe => badge(pe, pe.stunPct)).join('')}</div>
     </div>`);
   }
-  const zoneLv = res.inkZone?.lv ?? 0;
+  const zone = res.syncedInk?.unison ?? res.inkZone;
+  const zoneLv = zone?.lv ?? 0;
   return `<div class="dmg-note-result ink-damage">
     <div class="ink-damage-bar">
       <details id="ink-hit-details" class="ink-details">
         <summary>
           <span class="ink-summary-pill">墨染明细</span>
-          <span class="badge ${zoneLv > 0 ? 'badge-purple' : 'badge-muted'}" style="font-size:10.5px;padding:1px 7px">${zoneLv > 0 ? `墨染 LV${zoneLv}${zoneLv >= 100 ? ' · 全覆盖' : ''}` : '墨染未展开'}</span>
+          <span class="badge ${zone ? 'badge-purple' : 'badge-muted'}" style="font-size:10.5px;padding:1px 7px">${zone ? `墨染 LV${zoneLv}${zoneLv >= 100 ? ' · 全覆盖' : ''}` : '墨染未展开'}</span>
         </summary>
         <div class="ink-details-body">
           ${rows.join('') || '<div class="dmg-note-tip">本步没有出手的角色。</div>'}

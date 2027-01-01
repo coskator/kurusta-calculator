@@ -601,19 +601,32 @@ export function renderNewYearConditions(res, state) {
       const lane = act?.inkTarget || res.inkTarget || res.targetGlobalNum;
       const tierChip = (req, text) =>
         `<span class="ny-tier-chip${lv >= req ? ' is-on' : ''}"><b>LV${req}</b>${text}</span>`;
+      const priority = !live && res.zoneConflict
+        ? `<label class="ny-inline-input" title="两种区域全场互斥，只保留最后展开的一种"><span>最后展开</span>
+            <select class="sel-sm" data-dmg-global="zonePriority">
+              <option value="flame"${res.flameZone ? ' selected' : ''}>焔界</option>
+              <option value="ink"${res.inkZone ? ' selected' : ''}>墨染</option>
+            </select></label>`
+        : '';
+      const endInk = res.stepEndInkZone;
+      const endFlame = res.stepEndFlameZone;
       const frontsLine = live
-        ? `施放前起点 <span class="mono">${zone?.fronts.join(' / ') || '—'}</span> · 步末 ${res.inkZone ? `<b>LV${res.inkZone.lv}</b>（余 ${res.inkZone.remainingCt}CT）` : '未展开'}`
+        ? `施放前起点 <span class="mono">${zone?.fronts.join(' / ') || '—'}</span> · 步末 ${endInk
+          ? `<b>墨染 LV${endInk.lv}</b>（余 ${endInk.remainingCt}CT）`
+          : endFlame ? `焔界（余 ${endFlame.remainingCt}CT）` : '未展开'}`
+        : ds.inkInactive && !zone ? '同步时墨染未展开。手填等级或五路起点可重新设定。'
         : '留空随星级，EX2+ 计入淘春前扩；只填 LV 时五路均分，余格从敌1起分配。可用空格分隔五个起点。';
       rows.push(`<article class="ny-cond-card is-ink" data-ink-slot="${s.index}">
         <div class="ny-cond-head">
           <div class="ny-cond-id">
             <span class="ny-slot-tag">${s.index + 1}</span>
             <strong>パテル</strong>
-            <span class="badge ${zone ? 'badge-purple' : 'badge-muted'}">${zone ? `敌${lane} 起点 ${zone.fronts[lane - 1]}` : '墨染未展开'}</span>
+            <span class="badge ${zone ? 'badge-purple' : 'badge-muted'}">${zone ? `敌${lane} 起点 ${zone.fronts[lane - 1]}` : res.flameZone ? '焔界生效' : '墨染未展开'}</span>
           </div>
           <div class="ny-cond-controls">
+            ${priority}
             ${input('inkLv', lv, '墨染LV')}
-            ${live ? '' : `<label class="ny-inline-input" title="五路分别填写展开起点（0～20），会自动计算墨染LV"><span>五路起点</span><input class="ny-fronts-inp" type="text" data-dmg-slot="${s.index}" data-field="inkFronts" placeholder="${zone?.fronts.join(' ') || '已被焔界覆盖'}" value="${Array.isArray(ds.inkFronts) ? esc(ds.inkFronts.join(' ')) : ''}"></label>`}
+            ${live ? '' : `<label class="ny-inline-input" title="五路分别填写展开起点（0～20），会自动计算墨染LV"><span>五路起点</span><input class="ny-fronts-inp" type="text" data-dmg-slot="${s.index}" data-field="inkFronts" placeholder="${zone?.fronts.join(' ') || (res.flameZone ? '焔界生效' : '墨染未展开')}" value="${Array.isArray(ds.inkFronts) ? esc(ds.inkFronts.join(' ')) : ''}"></label>`}
           </div>
         </div>
         <div class="ny-tier-row">

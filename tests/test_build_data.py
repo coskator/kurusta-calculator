@@ -11,7 +11,7 @@ import types
 import unittest
 from unittest.mock import patch
 
-from tools import build_data as builder, data_sources
+from tools import build_data as builder, data_sources, new_sisters_20270101 as new_sisters
 from tools.data_io import (
     DATA_DIR, REF_DIR, ROOT, WEB_DIR, choose_workbook, indexed,
     read_json, write_candidate, write_json_atomic,
@@ -155,6 +155,28 @@ class WebRules(unittest.TestCase):
             gain = builder.parse_loop_effects("EX2", text)["exGain"][0]
             self.assertEqual(gain["gate"], {"minRush": threshold})
             self.assertEqual((gain["value"], gain["rushThreshold"]), (40, 30))
+
+    def test_sister_overlay_rejects_duplicate_notice_and_a_future_workbook_collision(self):
+        snapshot = read_json(DATA_DIR / new_sisters.SNAPSHOT)
+        names = read_json(DATA_DIR / "bwiki_zh_names.json")["sisters"]
+        with self.assertRaisesRegex(ValueError, "already contains"):
+            new_sisters.add_new_year_sisters({"シスター|" + new_sisters.PATEL: {}}, names, DATA_DIR)
+        snapshot["sisters"].append(snapshot["sisters"][0])
+        with patch.object(new_sisters, "read_json", return_value=snapshot), self.assertRaisesRegex(ValueError, "duplicate"):
+            new_sisters.add_new_year_sisters({}, names, DATA_DIR)
+
+    def test_sister_active_numbers_come_from_the_notice_and_threshold_changes_need_review(self):
+        row = next(s for s in read_json(DATA_DIR / new_sisters.SNAPSHOT)["sisters"] if s["name"] == new_sisters.PATEL)
+        row["active"] = row["active"].replace("150％アップ（15CT）", "123％アップ（9CT）")
+        attack = new_sisters.effects_for(row, False)[0]
+        self.assertEqual((attack["value"], attack["durationCt"]), (123, 9))
+        row["active"] = row["active"].replace("5回以上", "6回以上")
+        with self.assertRaisesRegex(ValueError, "recheck Lv10"):
+            new_sisters.effects_for(row, False)
+        overrides = copy.deepcopy(self.manual)
+        overrides["sisters"][new_sisters.KOUREI]["source"]["trigger"] = "別条件"
+        with self.assertRaisesRegex(ValueError, "source change"):
+            generate_translations(self.db["skills"], self.db["sisters"], overrides)
 
     def test_translation_keys_counts_and_manual_source_guards(self):
         for mutation in ("missing", "changed", "stale"):

@@ -330,6 +330,7 @@ export function createDefaultDamageState() {
     target: '敌3',
     enemyNotes: ['', '', '', '', ''],
     inkAssumeInside: false,
+    zonePriority: 'flame',
     autoSisterPassive: true,
     autoRaidMechCut: true,
     mechCutDefaultVersion: 2,
@@ -423,6 +424,7 @@ function normalizeDamageTargets(damage, source) {
   else delete damage.syncedTarget;
   damage.enemyNotes = enemyNotes;
   damage.inkAssumeInside = damage.inkAssumeInside === true;
+  damage.zonePriority = damage.zonePriority === 'ink' ? 'ink' : 'flame';
   delete damage.targetNotes;
 }
 

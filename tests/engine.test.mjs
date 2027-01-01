@@ -7169,7 +7169,7 @@ test('Star-level Unique Abilities (ユニークアビリティ ★3/★4/★5): 
   }
 });
 
-test('Chinese names (307 cards + 78 sisters) & rewritten terminology-accurate skill translations (967/967)', () => {
+test('Chinese names (307 cards + 80 sisters) & rewritten terminology-accurate skill translations (971/971)', () => {
   const charCards = dbIndex.db.cards.filter((c) => !c.isSister);
   assert.equal(charCards.length, 307, '307 character cards');
   for (const c of charCards) {
@@ -7190,8 +7190,7 @@ test('Chinese names (307 cards + 78 sisters) & rewritten terminology-accurate sk
   assert.equal(dbIndex.formatCharLabelCompact('フィオナ《魔王》'), 'フィオナ《魔王》（菲奥娜）');
   assert.equal(dbIndex.formatCharLabelCompact('フィオナ'), 'フィオナ（菲奥娜）');
 
-  // 78/78 Sisters
-  assert.equal(dbIndex.db.sisters.length, 78, '78 Sisters');
+  assert.equal(dbIndex.db.sisters.length, 80, '80 Sisters');
   for (const sis of dbIndex.db.sisters) {
     assert.ok(sis.nameZh && sis.nameZh.trim().length > 0, `Sister ${sis.name} has nameZh`);
     assert.ok(sis.passiveZh && sis.passiveZh.trim().length > 0, `Sister ${sis.name} has passiveZh`);
@@ -7202,8 +7201,7 @@ test('Chinese names (307 cards + 78 sisters) & rewritten terminology-accurate sk
   assert.equal(dbIndex.formatSisterLabel('ルルカ【Xmas】'), 'ルルカ【Xmas】（露露卡【Xmas】）');
   assert.equal(dbIndex.formatSisterLabelCompact('ルルカ【Xmas】'), 'ルルカ【Xmas】（露露卡）');
 
-  // 967/967 Skills rewritten zhText quality checks
-  assert.equal(dbIndex.db.skills.length, 967, '967 total skills');
+  assert.equal(dbIndex.db.skills.length, 971, '971 total skills');
   const banned = ['印章', '星球骑士', '神圣我方', '增加2倍', '访问', '激活', '黑暗属性', '火属性', '第1个', '敌方全名', '敌方单名'];
   for (const sk of dbIndex.db.skills) {
     assert.ok(sk.zhText && sk.zhText.trim().length > 0, `Skill ${sk.key} has non-empty zhText`);

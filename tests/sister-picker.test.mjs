@@ -122,6 +122,9 @@ test('Sister queries support nicknames, variant order and mixed Japanese, Chines
   assert.deepEqual(search('百可花'), ['ステラ']);
   assert.deepEqual(search('维纳斯 EX2+'), ['ヴィーナス【神光】']);
   assert.deepEqual(search('维纳斯 新年 ＥＸ１'), ['ヴィーナス【新春】']);
+  assert.deepEqual(search('新春帕提尔 300'), ['パテル【新春】']);
+  assert.deepEqual(search('正月煌岭 EX2+'), ['煌嶺【新春】']);
+  assert.deepEqual(names({ attr: '水', race: '魔族', sisTag: 'vuln', query: '新年煌嶺' }), ['煌嶺【新春】']);
   assert.ok(search('拼刀参与者').includes('フィオナ'));
   assert.ok(search('行動CT短縮').includes('フィオナ'));
 });
@@ -139,9 +142,11 @@ test('All Sister filters and query terms intersect, clearing restores all candid
 
 test('Sister speed buckets cover each record exactly once and exclude estimates from 12–13', () => {
   const buckets = SISTER_SPEED_OPTIONS.slice(1).map(([sisSpeed]) => names({ sisSpeed }));
-  assert.deepEqual(buckets.map((names) => names.length), [2, 21, 30, 22, 3]);
+  assert.deepEqual(buckets.map((names) => names.length), [2, 21, 30, 22, 5]);
   assert.deepEqual(buckets.flat().sort(), names({}).sort());
-  assert.deepEqual(names({ sisSpeed: 'unknown' }), ['キサナ', 'ルルカ【Xmas】', 'ヴィーナス【Xmas】']);
+  assert.deepEqual(names({ sisSpeed: 'unknown' }), [
+    'キサナ', 'ルルカ【Xmas】', 'ヴィーナス【Xmas】', 'パテル【新春】', '煌嶺【新春】',
+  ]);
   for (const row of rows.filter((r) => r.speed === 'unknown')) {
     assert.match(renderSisterCandidate(row, 'S1', ''), /充能未标注.*槽 200（估）/);
   }
@@ -163,14 +168,14 @@ test('EX gain, action CT, vulnerability, healing and unison use real effects, no
 test('Sister critical bonuses include rate additions and damage, RUSH includes conditions and accumulation', () => {
   const crit = fromSource((s) => /クリティカル/.test(s.passiveText + s.activeText));
   const rush = fromSource((s) => /ラッシュ|RUSH|発動する(?:度|たび)/i.test(s.passiveText + s.trigger + s.activeText));
-  assert.equal(crit.length, 59);
-  assert.equal(rush.length, 14);
+  assert.equal(crit.length, 61);
+  assert.equal(rush.length, 15);
   assert.deepEqual(tagged('crit'), crit);
   assert.deepEqual(search('暴击'), crit);
   assert.deepEqual(tagged('cumulative'), rush);
   for (const name of ['ルルカ【Xmas】', 'メルエル', 'ヴィーナス【新春】']) assert.ok(crit.includes(name));
   for (const name of ['梨緒', 'アルモタヘル', 'アム', 'いろは', 'リィベル', 'サーシャ【新春】']) assert.ok(rush.includes(name));
-  assert.deepEqual(search('累加'), ['ラクシャ', 'ルルカ【Xmas】']);
+  assert.deepEqual(search('累加'), ['ラクシャ', 'ルルカ【Xmas】', '煌嶺【新春】']);
 });
 
 test('Ally movement includes Rumble warp without matching enemy moves or resistance', () => {

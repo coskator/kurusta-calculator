@@ -16,11 +16,13 @@ import {
   resolveMemberEquipment,
   roundUp,
 } from './constants.js';
-import { resolveInkCoverage } from './inkZone.js';
+import { FLAME_KOUREI, attackZones, isFlameRecord, needsFlameEnemies, resolveInkCoverage } from './inkZone.js';
 import { parseEnemyTarget, resolveEnemyTargets } from './enemyNotes.js';
 
 export const NEW_YEAR_PATER = 'パテル|死神の謹賀新年';
 export const NEW_YEAR_KOUREI = '煌嶺|女帝新春モード';
+export const PATER_SISTER = 'パテル【新春】';
+export const KOUREI_SISTER = '煌嶺【新春】';
 
 // Both cards start at 0/10/20. For パテル that's 0/2/4 covered cells per lane.
 export function newYearStartLevel(cardKey, tier) {
@@ -77,6 +79,8 @@ function validInkFronts(fronts) {
 
 function manualInkZone(slot, ds) {
   if (!slot) return null;
+  // An empty timeline snapshot is distinct from an active ★3 LV0 deployment.
+  if (ds.inkInactive === true && ds.inkLv === 0 && ds.inkFronts == null) return null;
   const initial = newYearStartLevel(slot.cardKey, slot.tier) + (slot.activeSkill?.skill === 'EX2+' ? 20 : 0);
   const lv = clampBattleLevel(ds.inkLv, initial);
   const exact = validInkFronts(ds.inkFronts) && inkLevel(ds.inkFronts) === lv;
@@ -1081,6 +1085,15 @@ function countMatchingMembers(slots, tags, activeOnly = false) {
   return cnt;
 }
 
+function effectPerCast(skill, eff, value, ref) {
+  // The reference is a battle-wide count at this trigger, not a multiplier or a count of currently stunned enemies.
+  if (skill.title === PATER_SISTER && skill.skill === 'アクティブ' && eff.slot === 3) {
+    return ref >= 5 ? value : 0;
+  }
+  const total = value * ref;
+  return eff.cap > 0 ? Math.min(total, eff.cap) : total;
+}
+
 // Compute effective dynamic rule adjustments matching v2.1.5 battle_conditions.py / enju_unison.py / player_inputs.py / fix_ixion_gate.py
 function evaluateDynamicEffectParams(skillObj, eff, slotIndex, partyMeta, damageState) {
   let value = eff.value;
@@ -1271,6 +1284,16 @@ function evaluateDynamicEffectParams(skillObj, eff, slotIndex, partyMeta, damage
 
   // Sister passive (チームスキル) dynamic rules
   if (skillObj.name === 'シスター' && skillObj.skill === 'チームスキル') {
+    if ((title === PATER_SISTER || title === KOUREI_SISTER) && eff.slot === 1) {
+      const race = title === PATER_SISTER ? '神族' : '魔族';
+      value += 20 * countMatchingMembers(partyMeta.slots, ['水', race]);
+    }
+    if (title === PATER_SISTER && eff.slot === 2 && partyMeta.distinctProfessions >= 4) value += 15;
+    if (title === KOUREI_SISTER && eff.slot === 3) {
+      // Timeline stacks are applied at the exact trigger time below, including any pre-battle history.
+      const uses = damageState.isTimelineMode ? 0 : damageState.sisterActiveManualUses?.[title] || 0;
+      refDefault = Math.max(0, Math.min(3, uses - 1));
+    }
     // シスター|ルルカ【Xmas】|チームスキル slot 2: 有利属性ダメージ倍率20%加算 + 2回目以降のアクティブ発動毎に+5% (合計最大35%)
     // Timeline mode applies base 20% at step 0 and chronologically adds permanent +5% stacks on active triggers #2/#3/#4.
     // Manual mode derives cumulative value from registered `シスター|ルルカ【Xmas】|アクティブ` uses (or explicit ovr.val).
@@ -2240,9 +2263,25 @@ export function evaluateDamage(dbIndex, state) {
     const n = rec.uses === '' || rec.uses == null ? 1 : Number(rec.uses);
     return Number.isInteger(n) && n >= 0 ? n : 0;
   };
-  const hasFlameZone = records.some((r) => r.char === '煌嶺' && r.face === '大欲の女帝' && r.skill === '焔界' &&
-    recordUses(r) > 0);
-  const inkZone = hasFlameZone ? null : manualInkZone(pater, dmg.slots[pater?.index]);
+  // Only one valid 焔界 row can supply the zone. A later empty/expired row
+  // must neither hide a valid deployment nor cancel an active 墨染.
+  let flameIndex = -1;
+  records.forEach((r, i) => {
+    if (!isFlameRecord(r) || !recordUses(r)) return;
+    const { cap, val, ref } = r.overrides?.[1] || {};
+    if (cap != null && cap !== '' && Number.isFinite(Number(cap)) && Number(cap) < 1) return;
+    if (val != null && val !== '' && Number(val) <= 0) return;
+    if (ref != null && ref !== '' && !(Number(ref) > 0)) return;
+    flameIndex = i;
+  });
+  const inkCandidate = manualInkZone(pater, dmg.slots[pater?.index]);
+  const zoneConflict = Boolean(inkCandidate && flameIndex >= 0);
+  const flameOwner = slots.find((s) => s.validCard && s.cardKey === FLAME_KOUREI);
+  const flameZone = flameIndex >= 0 && !(zoneConflict && dmg.zonePriority === 'ink')
+    ? { ownerIdx: flameOwner?.index ?? -1, recordIndex: flameIndex }
+    : null;
+  const inkZone = flameZone ? null : inkCandidate;
+  const flameCount = flameZone ? newYearTarget(dmg.slots[flameOwner?.index], enemyCountGlobal) : 0;
   const inkTarget = pater ? newYearTarget(dmg.slots[pater.index], targetGlobalNum) : null;
   const syncedInk = syncedInkMoments(inkZone, slots, dmg.slots[pater?.index], inkTarget);
   const unisonInkZone = syncedInk?.unison ?? inkZone;
@@ -2515,9 +2554,18 @@ export function evaluateDamage(dbIndex, state) {
       const hasManualCap = ovr.cap !== '' && ovr.cap != null && Number.isFinite(Number(ovr.cap));
       const maxLayersRaw = hasManualCap ? Math.max(0, Math.floor(Number(ovr.cap))) : durCt;
 
-      const isFixedOne = effType === '标记' || effType === '别枠乘算' || effType === '属性计数';
+      // A separate timed buff survives replacement if the timeline actually
+      // granted it. A raw manual EX registration is checked against this zone.
+      const synced = rec._syncSource === 'exloop';
+      const isFlame = isFlameRecord(rec);
+      const blockedByZone =
+        (isFlame && ri !== flameZone?.recordIndex) ||
+        (needsFlameEnemies(sk, eff) && flameCount < 3 && !(synced && rec._syncMeta?.flameChecked)) ||
+        (sk.cardKey === NEW_YEAR_PATER && sk.skill.startsWith('EX2') && eff.slot === 3 &&
+          dmg.castInkLv < 30 && !(synced && Number(ovr.val) > 0));
+      const isFixedOne = isFlame || effType === '标记' || effType === '别枠乘算' || effType === '属性计数';
       const layers =
-        uses === 0 || (hasManualCap && maxLayersRaw === 0)
+        blockedByZone || uses === 0 || (hasManualCap && maxLayersRaw === 0)
           ? 0
           : isFixedOne
           ? 1
@@ -2553,8 +2601,7 @@ export function evaluateDamage(dbIndex, state) {
       } else if (effType === '属性计数') {
         contrib = layers > 0 ? val : 0;
       } else {
-        const perCast = capVal > 0 ? Math.min(val * refVal, capVal) : val * refVal;
-        contrib = perCast * layers;
+        contrib = effectPerCast(sk, eff, val, refVal) * layers;
       }
 
       // Team prerequisites check & structured sync target invalidation
@@ -3033,6 +3080,8 @@ export function evaluateDamage(dbIndex, state) {
     enemyNotes,
     targetNotes,
     inkZone,
+    flameZone,
+    zoneConflict,
     inkTarget,
     syncedInk,
     healDrive: {
@@ -3345,6 +3394,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
 
   // 3. Party aggregate counters at step S (including all 9 accessory cards + live sub-attr union + live 40CT skill +1/+2!)
   const snap = evalSt.awakeSnapshot || {};
+  const { inkZone, flameZone } = attackZones(snap);
   let liveAttrCountFromSkills = 0;
   const countedLiveAttrKeys = new Set();
   for (let si = 0; si <= evalIdx; si++) {
@@ -3564,6 +3614,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
     for (const eff of sk.effects || []) {
       const effType = eff.type;
       if (!effType || effType === '不使用') continue;
+      if (needsFlameEnemies(sk, eff) && (!meta.castFlameZone || castEnemyCount < 3)) continue;
 
       const dyn = evaluateDynamicEffectParams(
         sk,
@@ -3673,7 +3724,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
         const rawStepVal = val * idxStep;
         contrib = capVal > 0 ? Math.min(rawStepVal, capVal) : rawStepVal;
       } else {
-        contrib = capVal > 0 ? Math.min(val * refVal, capVal) : val * refVal;
+        contrib = effectPerCast(sk, eff, val, refVal);
       }
       if (!checkTeamPrerequisites(cond, castPartyMeta)) {
         contrib = 0;
@@ -3855,23 +3906,39 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
   let lastRafaelEx1Ct = -999;
   let hasRafaelEx2Plus = false;
   const weaknessGrants = []; // { step, castCt, orderPos } e.g. サーシャ|雨のち新春晴れ EX2+ (mochi>=7, 1CT)
-  const hasLulukaXmasEquipped = autoSisterPassiveOn && equippedSisters.some((s) => s.name === 'ルルカ【Xmas】');
-  const pushLulukaXmasPassiveStack = (seq, stepNum, castCtNum, phaseStr, orderPosNum) => {
-    if (!hasLulukaXmasEquipped || seq < 2 || seq > 4) return;
+  // Both passives gain a permanent +5% on triggers 2, 3 and 4. Keep their type,
+  // beneficiaries and displayed totals attached to the equipped team skill's own slot.
+  const stackingPassives = new Map();
+  for (const ae of autoSisterEffects) {
+    const slotNo = ae.face === 'ルルカ【Xmas】' ? 2 : ae.face === KOUREI_SISTER ? 3 : null;
+    const slot = ae.slots.find((sl) => sl.slot === slotNo);
+    if (slot) stackingPassives.set(ae.face, slot);
+  }
+  const pushSisterPassiveStack = (name, seq, stepNum, castCtNum, phaseStr, orderPosNum) => {
+    const slot = stackingPassives.get(name);
+    if (!slot || seq < 2 || seq > 4) return;
+    const skillKey = `シスター|${name}|チームスキル`;
+    const condition = slot.conditionDefault;
     const appliesTo = partyMeta.slots.map((s) =>
-      s.validCard ? checkConditionAppliesToSlot('雷/魔族', s, [], partyMeta, '属性伤害', {}) : false
+      s.validCard ? checkConditionAppliesToSlot(condition, s, [], partyMeta, slot.type, {}) : false
     );
+    slot.contrib += 5;
+    if (name === KOUREI_SISTER) {
+      slot.refDefault = slot.refUsed = seq - 1;
+    } else {
+      slot.value = slot.contrib;
+    }
     buffInstances.push({
-      groupKey: 'シスター|ルルカ【Xmas】|チームスキル#2_passive_stack',
-      skillKey: 'シスター|ルルカ【Xmas】|チームスキル',
-      effSlot: 2,
-      sourceLabel: 'Sister被动叠层 · ルルカ【Xmas】',
+      groupKey: `${skillKey}#${slot.slot}_passive_stack`,
+      skillKey,
+      effSlot: slot.slot,
+      sourceLabel: `Sister被动叠层 · ${name}`,
       phase: phaseStr,
       displayPhase: 'passive_stack',
       step: stepNum,
       castCt: castCtNum,
       orderPos: orderPosNum,
-      type: '属性伤害',
+      type: slot.type,
       value: 5,
       refUsed: 1,
       contrib: 5,
@@ -3884,16 +3951,16 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
       remainingCt: null,
       alive: true,
       aliveForSlot: null,
-      conditionLabel: '雷/魔族',
+      conditionLabel: condition,
       isFixedOne: false,
       isAutoSister: true,
     });
   };
-  const priorLulukaSis = initCounters?.sisterPriorTriggers?.['ルルカ【Xmas】'] ?? (maxInitCounters ? 4 : 0);
-  if (hasLulukaXmasEquipped && priorLulukaSis > 0) {
-    sisTriggerSeqByName.set('ルルカ【Xmas】', priorLulukaSis);
-    for (let seqPre = 2; seqPre <= Math.min(4, priorLulukaSis); seqPre++) {
-      pushLulukaXmasPassiveStack(seqPre, 0, 0, 'passive', -2);
+  for (const name of stackingPassives.keys()) {
+    const prior = initCounters?.sisterPriorTriggers?.[name] ?? (maxInitCounters ? 4 : 0);
+    sisTriggerSeqByName.set(name, prior);
+    for (let seq = 2; seq <= Math.min(4, prior); seq++) {
+      pushSisterPassiveStack(name, seq, 0, 0, 'passive', -2);
     }
   }
 
@@ -3921,38 +3988,52 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
     }
   };
 
+  const applySisterEvent = (ev, st) => {
+    let phase = ev.phase || 'post';
+    if (ev.name === PATER_SISTER) {
+      // EX gained by the normal attack can buff its follow-up EX, but not that normal attack.
+      if (phase === 'post' && ev.beforeEx === true) {
+        const action = st.actions?.find((a) => a.orderPos === ev.triggerOrderPos);
+        if (action?.executed?.startsWith('EX')) phase = 'cast';
+      }
+      // Unison EX is credited after the attack, so this crossing cannot buff the unison itself.
+      if (phase === 'pre_return') phase = 'post_unison';
+    }
+    const pre = phase === 'pre';
+    const orderPos = ev.triggerOrderPos ?? (pre ? -1 : st.execOrder?.length ?? 0);
+    if (ev.name === 'イレーナ【Xmas】') {
+      applyIrenaXmasEnhancement(st.step, st.totalCt, orderPos);
+      return;
+    }
+    const sk = dbIndex.skillByKey.get(`シスター|${ev.name}|アクティブ`);
+    if (!sk) return;
+    const seq = (sisTriggerSeqByName.get(ev.name) || 0) + 1;
+    sisTriggerSeqByName.set(ev.name, seq);
+    pushSkillEffectsAsInstances(sk, {
+      phase,
+      step: st.step,
+      castTarget: ev.targetEnemy ?? st.targetEnemy,
+      castCt: st.totalCt,
+      orderPos,
+      castRush: ev.rushAtTrigger ?? (pre ? st.rushBefore : st.rushAfter) ?? 0,
+      castStunnedEnemies: ev.stunnedEnemiesAtTrigger ?? null,
+      refOverrides: ev.name === PATER_SISTER ? { 3: ev.stunBreaksAtTrigger ?? 0 } : {},
+      sourceLabel: `Sister主动 · ${ev.name}`,
+      casterSlotIndices: [],
+      castSeqNum: seq,
+      castPartyMeta: buildCastPartyMeta(st.totalCt, chronoSubGrants, chronoSkillAttrMap, st),
+      targetSlotIndices: Array.isArray(ev.targetSlots) ? ev.targetSlots : null,
+    });
+    pushSisterPassiveStack(ev.name, seq, st.step, st.totalCt, phase, orderPos);
+  };
+
   for (let si = 0; si <= evalIdx; si++) {
     const st = steps[si];
     if (st.isWaitStep && !st.isUnisonWaitStep) continue;
 
     // Pre-action Sister triggers (including Sister ここあ triggered on a Unison command step!)
-    for (const ev of (st.sisterEvents || []).filter((e) => e.phase === 'pre')) {
-      const ordPos = ev.triggerOrderPos != null ? ev.triggerOrderPos : -1;
-      if (ev.name === 'イレーナ【Xmas】') {
-        applyIrenaXmasEnhancement(st.step, st.totalCt, ordPos);
-        continue;
-      }
-      const sk = dbIndex.skillByKey.get(`シスター|${ev.name}|アクティブ`);
-      if (!sk) continue;
-      const seq = (sisTriggerSeqByName.get(ev.name) || 0) + 1;
-      sisTriggerSeqByName.set(ev.name, seq);
-      pushSkillEffectsAsInstances(sk, {
-        phase: 'pre',
-        step: st.step,
-        castTarget: st.targetEnemy,
-        castCt: st.totalCt,
-        orderPos: ordPos,
-        castRush: ev.rushAtTrigger != null ? ev.rushAtTrigger : st.rushBefore ?? 0,
-        castStunnedEnemies: ev.stunnedEnemiesAtTrigger != null ? ev.stunnedEnemiesAtTrigger : null,
-        sourceLabel: `Sister主动 · ${ev.name}`,
-        casterSlotIndices: [],
-        castSeqNum: seq,
-        castPartyMeta: buildCastPartyMeta(st.totalCt, chronoSubGrants, chronoSkillAttrMap, st),
-        targetSlotIndices: Array.isArray(ev.targetSlots) ? ev.targetSlots : null,
-      });
-      if (ev.name === 'ルルカ【Xmas】') {
-        pushLulukaXmasPassiveStack(seq, st.step, st.totalCt, 'pre', ordPos);
-      }
+    for (const ev of st.sisterEvents || []) {
+      if (ev.phase === 'pre') applySisterEvent(ev, st);
     }
 
     if (st.isWaitStep) continue;
@@ -4032,6 +4113,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
         castAwakeTransitions: a.awakeTransitionsAtCast ?? null,
         castSashaMochi: a.sashaMochiAtCast ?? null,
         castInkLv: a.inkLvAtCast ?? 0,
+        castFlameZone: a.flameZoneAtCast,
         castRenki: a.renkiAtCast ?? 0,
         castBurstLv: a.burstLvAtCast ?? null,
         castBellLv: a.bellLvAtCast ?? null,
@@ -4137,48 +4219,8 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
     }
 
     // Post-action & post-unison Sister active triggers
-    for (const ev of (st.sisterEvents || []).filter((e) => e.phase !== 'pre')) {
-      const phaseStr = ev.phase || 'post';
-      const ordPos = ev.triggerOrderPos != null ? ev.triggerOrderPos : (st.execOrder?.length ?? 0);
-      if (ev.name === 'イレーナ【Xmas】') {
-        applyIrenaXmasEnhancement(st.step, st.totalCt, ordPos);
-        continue;
-      }
-      const sk = dbIndex.skillByKey.get(`シスター|${ev.name}|アクティブ`);
-      if (!sk) continue;
-      const seq = (sisTriggerSeqByName.get(ev.name) || 0) + 1;
-      sisTriggerSeqByName.set(ev.name, seq);
-      pushSkillEffectsAsInstances(sk, {
-        phase: phaseStr,
-        step: st.step,
-        castTarget: st.targetEnemy,
-        castCt: st.totalCt,
-        orderPos: ordPos,
-        castRush: ev.rushAtTrigger != null ? ev.rushAtTrigger : st.rushAfter ?? 0,
-        castStunnedEnemies: ev.stunnedEnemiesAtTrigger != null ? ev.stunnedEnemiesAtTrigger : null,
-        sourceLabel: `Sister主动 · ${ev.name}`,
-        casterSlotIndices: [],
-        castSeqNum: seq,
-        targetSlotIndices: Array.isArray(ev.targetSlots) ? ev.targetSlots : null,
-        castPartyMeta: buildCastPartyMeta(st.totalCt, chronoSubGrants, chronoSkillAttrMap, st),
-      });
-      if (ev.name === 'ルルカ【Xmas】') {
-        pushLulukaXmasPassiveStack(seq, st.step, st.totalCt, phaseStr, ordPos);
-      }
-    }
-  }
-
-  // Update autoSisterEffects badge summary for ルルカ【Xmas】 with cumulative active-trigger passive stacks
-  if (hasLulukaXmasEquipped) {
-    const lulukaTriggers = sisTriggerSeqByName.get('ルルカ【Xmas】') || 0;
-    if (lulukaTriggers >= 2) {
-      const ae = autoSisterEffects.find((x) => x.face === 'ルルカ【Xmas】');
-      const sl2 = ae?.slots?.find((sl) => sl.slot === 2);
-      if (sl2) {
-        const totalVal = Math.min(35, 20 + (lulukaTriggers - 1) * 5);
-        sl2.value = totalVal;
-        sl2.contrib = totalVal;
-      }
+    for (const ev of st.sisterEvents || []) {
+      if (ev.phase !== 'pre') applySisterEvent(ev, st);
     }
   }
 
@@ -4233,9 +4275,9 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
       refOverrides: r > 100 ? { 1: Math.min(200, r - 100) } : {},
     });
   }
-  if (snap.flameZone) {
-    const owner = slots[snap.flameZone.ownerIdx] || slots.find((s) => s.validCard && s.char === '煌嶺' && s.face === '大欲の女帝');
-    pushStateSkill(owner, '焔界', { forcedAlive: true, forcedRemainingCt: snap.flameZone.remainingCt, forcedDurationLabel: '40CT' });
+  if (flameZone) {
+    const owner = slots[flameZone.ownerIdx] || slots.find((s) => s.validCard && s.cardKey === FLAME_KOUREI);
+    pushStateSkill(owner, '焔界', { forcedAlive: true, forcedRemainingCt: flameZone.remainingCt, forcedDurationLabel: '40CT' });
   }
   if (snap.gluttonyFeast && snap.gluttonyFeast.stackCount > 0) {
     const owner = slots[snap.gluttonyFeast.ownerIdx] || slots.find((s) => s.validCard && s.char === 'サラン《暴食》' && s.face === '甘い幸せの魔将');
@@ -4297,6 +4339,9 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
   function isVisibleAt(inst, slotIdx, moment) {
     if (!inst.alive) return false;
     if (inst.aliveForSlot && !inst.aliveForSlot[slotIdx]) return false;
+    if (inst.skillKey === `${FLAME_KOUREI}|焔界` && (moment.kind === 'normal' || moment.kind === 'skill')) {
+      return Boolean(actOnEvalBySlot.get(slotIdx)?.flameZoneAtCast);
+    }
     if (inst.phase === 'passive' || inst.phase === 'state' || inst.step < evalStep) return true;
     // Same step (inst.step === evalStep)
     if (inst.phase === 'pre') return true;
@@ -4556,7 +4601,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
           : ds.element === '不利'
           ? 50
           : 100;
-      const zone = moment.kind === 'unison' ? snap.unisonInkZone : actObj?.inkZoneAtCast;
+      const zone = moment.kind === 'unison' ? inkZone : actObj?.inkZoneAtCast;
       const coverage = resolveInkCoverage(zone, enemyNotes, enemy, dmg.inkAssumeInside);
       // Unison can opt into stun independently of the leader's personal attack.
       const inkBonus = ds.stun === '是' ? coverage.bonus : 0;
@@ -4576,7 +4621,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
     const nmM = calcMultsAt(normalMoment, liveNormalRush);
     const uniM = calcMultsAt(unisonMoment, evalSt.rushAfter ?? 0);
     const laneWeakness = weaknessGrants.some((wg) => wg.enemy && evalCt - wg.castCt < 1);
-    if (leaderIdx === i && (snap.unisonInkZone || laneWeakness)) {
+    if (leaderIdx === i && (inkZone || laneWeakness)) {
       uniM.lanes = enemyNotes.map((_, k) => calcMultsAt(unisonMoment, evalSt.rushAfter ?? 0, k + 1));
     }
 
@@ -4739,7 +4784,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
 
     unisonEnemies.push({
       enemy: k + 1,
-      ...(snap.unisonInkZone ? {
+      ...(inkZone ? {
         inkBonus: uStunChoice === '跟随领队' ? leaderUniM.inkBonus : uStunChoice === '是' ? leaderUniM.inkPotential : 0,
         inkStatus: leaderUniM.inkStatus,
       } : {}),
@@ -4839,7 +4884,10 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
   return {
     sourceMode: 'timeline',
     partyMeta,
-    inkZone: snap.inkZone ?? null,
+    inkZone,
+    flameZone,
+    stepEndInkZone: snap.inkZone ?? null,
+    stepEndFlameZone: snap.flameZone ?? null,
     enemyCountGlobal,
     defaultTargetNum,
     targetGlobalNum,

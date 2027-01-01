@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { buildDbIndex, evaluateDamage, evaluateTimelineDamage } from '../src/engine/damageEngine.js';
-import { buildSyncedSkillRecords, parseUniqueStateSpec, simulateTimeline } from '../src/engine/exLoopEngine.js';
-import { createDefaultState, exportBackupJson, importBackupJson, reorderTeamSlots } from '../src/state.js';
+import { analyzeSteadyLoop, buildSyncedSkillRecords, parseUniqueStateSpec, simulateTimeline } from '../src/engine/exLoopEngine.js';
+import { createDefaultState, exportBackupJson, importBackupJson, reorderTeamSlots, switchActiveTeam } from '../src/state.js';
 import { renderDamagePage } from '../src/ui/damageView.js';
 import { renderSkillsPage } from '../src/ui/teamSkillView.js';
 import { renderExLoopPage } from '../src/ui/exLoopView.js';
@@ -12,6 +12,10 @@ import { renderLibraryPage } from '../src/ui/raidLibView.js';
 const db = buildDbIndex(JSON.parse(fs.readFileSync(new URL('../data/database.json', import.meta.url), 'utf8')));
 const pater = 'パテル|死神の謹賀新年';
 const kourei = '煌嶺|女帝新春モード';
+const oldKourei = '煌嶺|大欲の女帝';
+const flameRecord = (uses = 1, override = {}) => ({
+  char: '煌嶺', face: '大欲の女帝', skill: '焔界', uses, target: '自动', overrides: { 1: override },
+});
 const thunderGod = 'シャロン|スイートホワイト';
 const waterHuman = 'ヴィーナス|夏空の一番星';
 const fireDemon = '蛍火|烈火の料理人';
@@ -210,6 +214,192 @@ test('Manual weakness and replacement by 焔界 accept only positive integral us
     assert.equal(evaluateDamage(db, s).charResults[0].elemPct, valid ? 150 : 100);
     s.skillRecords = [{ char: '煌嶺', face: '大欲の女帝', skill: '焔界', uses }];
     assert.equal(evaluateDamage(db, s).inkZone == null, valid);
+  }
+});
+
+test('Only the last valid 焔界 row applies, and only a real manual conflict needs a per-team choice', () => {
+  const s = teamOf([pater, oldKourei], ['EX2', 'EX2'], { levels: [100] });
+  const pages = (base) => {
+    const ctx = { state: s, dbIndex: db, damageEval: base, baseDamageEval: base };
+    return [renderDamagePage(ctx), renderSkillsPage(ctx)];
+  };
+  const selector = /data-dmg-global="zonePriority"/g;
+  for (const html of pages(evaluateDamage(db, s))) assert.doesNotMatch(html, selector);
+  delete s.damage.zonePriority;
+  s.skillRecords.push(flameRecord(), flameRecord(4, { val: 23, cap: 4 }), flameRecord(0.5),
+    flameRecord(0), flameRecord(1, { cap: 0 }), flameRecord(2, { val: 0 }), flameRecord(1, { ref: 0 }));
+  const flame = evaluateDamage(db, s);
+  assert.equal(flame.inkZone, null);
+  assert.deepEqual(flame.evaluatedRecords.slice(2).map(r => r.slots[0].contrib), [0, 23, 0, 0, 0, 0, 0]);
+  assert.deepEqual(flame.charResults.slice(0, 2).map(c => [c.stunPct, c.jSidePct]), [[200, 123], [200, 123]]);
+  assert.equal(flame.charResults[0].skillTotalRate, 2400);
+  assert.deepEqual(flame.evaluatedRecords.slice(0, 2).map(r => r.slots[2].contrib), [0, 20]);
+  for (const html of pages(flame)) {
+    assert.equal(html.match(selector)?.length, 1);
+    assert.match(html, /value="flame" selected/);
+  }
+  s.damage.zonePriority = 'ink';
+  const ink = evaluateDamage(db, s);
+  assert.equal(ink.flameZone, null);
+  assert.deepEqual(ink.charResults.slice(0, 2).map(c => [c.stunPct, c.jSidePct]), [[230, 100], [230, 100]]);
+  assert.equal(ink.charResults[0].skillTotalRate, 3000);
+  assert.deepEqual(ink.evaluatedRecords.slice(0, 2).map(r => r.slots[2].contrib), [300, 0]);
+  for (const html of pages(ink)) assert.match(html, /value="ink" selected/);
+  const saved = importBackupJson(exportBackupJson(s), createDefaultState()).state;
+  switchActiveTeam(saved, 1, db);
+  assert.equal(saved.damage.zonePriority, 'flame');
+  switchActiveTeam(saved, 0, db);
+  assert.equal(evaluateDamage(db, saved).inkZone.lv, 100);
+  s.skillRecords = [flameRecord(0), flameRecord(1, { cap: 0 })];
+  for (const html of pages(evaluateDamage(db, s))) assert.doesNotMatch(html, selector);
+  s.damage.slots[0].inkLv = 0;
+  assert.match(pages(evaluateDamage(db, s))[0], /墨染 LV0</);
+  const only = teamOf([oldKourei]);
+  only.damage.zonePriority = 'ink';
+  only.skillRecords = [flameRecord(3), flameRecord(2)];
+  assert.equal(evaluateDamage(db, only).charResults[0].jSidePct, 130);
+});
+
+test('Ink → flame → ink uses attack and unison snapshots, retaining the last five fronts only for 淘春', () => {
+  const s = teamOf([pater, oldKourei], [], { levels: [60], gauges: [10, 11], timeline: {
+    stepOverrides: { 1: { actions: { 0: 'EX1', 1: 'EX1' } }, 2: { actions: { 0: 'EX1' } } },
+  } });
+  s.damage.zonePriority = 'ink';
+  const { tl, live, sync } = run(s);
+  const [first, second] = tl.steps.map(st => st.awakeSnapshot);
+  assert.equal(first.inkZone, null);
+  assert.equal(first.flameZone.remainingCt, 40);
+  assert.equal(first.unisonFlameZone, null);
+  assert.deepEqual(first.unisonInkZone.fronts, [8, 8, 3, 8, 8]);
+  assert.equal(second.unisonInkZone, null);
+  assert.equal(second.flameZone, null);
+  assert.deepEqual(second.inkZone.fronts, [4, 4, 0, 4, 4]);
+  assert.equal(second.inkZone.remainingCt, 40);
+  for (const [n, a, b, side] of [[1, 218, 219.5, 100], [2, 200, 200, 130], [3, 225.2, 225.2, 100]]) {
+    const copy = sync(n);
+    assert.equal(copy.result.records.filter(r => r.skill === '焔界').length, Number(n === 2));
+    for (const ev of [live(n), copy.manual]) {
+      assert.deepEqual(ev.charResults.slice(0, 2).map(c => [c.stunPct, c.jSidePct]), [[a, side], [b, side]]);
+      assert.equal(ev.unison.enemies[2].stunPct, b);
+    }
+  }
+  s.damage.sourceMode = 'timeline';
+  const ctx = { state: s, dbIndex: db, damageEval: live(1), timelineForDamage: tl };
+  const copy = sync(1);
+  copy.state.damage.sourceMode = 'manual';
+  assert.match(renderDamagePage(ctx), /墨染 LV65</);
+  assert.match(renderDamagePage({ ...ctx, state: copy.state, damageEval: copy.manual }), /墨染 LV65</);
+  for (const html of [renderDamagePage(ctx), renderSkillsPage(ctx)]) {
+    assert.doesNotMatch(html, /data-dmg-global="zonePriority"/);
+    assert.match(html, /步末 焔界/);
+  }
+});
+
+test('No acting Pater, last-moment expiry and an empty zone snapshot survive sync and backup', () => {
+  const idle = run(teamOf([pater, oldKourei], ['普攻', 'EX1'], {
+    levels: [60], gauges: [0, 11], timeline: { initPositions: [1, 0, 0, 0, 0] },
+  }));
+  assert.equal(idle.tl.steps[0].actions.length, 1);
+  assert.ok(idle.tl.steps[0].awakeSnapshot.flameZone);
+  for (const ev of [idle.live(), idle.sync().manual]) {
+    assert.equal(ev.inkZone.lv, 60);
+    assert.equal(ev.charResults[1].stunPct, 218);
+    assert.equal(ev.charResults[1].jSidePct, 100);
+  }
+  for (const flame of [false, true]) {
+    for (const ct of [39, 40]) {
+      const s = teamOf([pater, oldKourei], [], { levels: [100], awake: [false, flame],
+        timeline: { initPositions: [ct, ct, 0, 0, 0] } });
+      s.skillRecords = [flameRecord()];
+      const { live, sync } = run(s);
+      const copy = sync();
+      const saved = importBackupJson(exportBackupJson(copy.state), createDefaultState()).state;
+      for (const ev of [live(), copy.manual, evaluateDamage(db, saved)]) {
+        assert.equal(Boolean(ev.inkZone), ct < 40 && !flame);
+        assert.equal(Boolean(ev.flameZone), ct < 40 && flame);
+        assert.equal(ev.charResults[0].jSidePct, ct < 40 && flame ? 130 : 100);
+        assert.equal(ev.charResults[0].stunPct, ct < 40 && !flame ? 230 : 200);
+      }
+      if (ct === 40) {
+        assert.ok(copy.result.zoneOnly);
+        saved.damage.slots[0].skill = 'EX2+';
+        assert.equal(evaluateDamage(db, saved).inkZone, null);
+      }
+    }
+  }
+});
+
+test('Old Kourei EX2 slot 3 needs three enemies in an active 焔界 for every variant', () => {
+  for (const skill of ['EX2', 'EX2+', 'EX2+（强化）']) {
+    const s = teamOf([pater, oldKourei], ['普攻', skill]);
+    const third = () => evaluateDamage(db, s).evaluatedRecords[0].slots[2].contrib;
+    assert.equal(third(), 0);
+    s.skillRecords.push(flameRecord());
+    s.damage.enemyCount = 2;
+    assert.equal(third(), 0);
+    s.damage.enemyCount = 3;
+    assert.equal(third(), 20);
+    s.damage.zonePriority = 'ink';
+    assert.equal(third(), 0);
+  }
+});
+
+test('EX2 bonuses are decided at cast and keep their own 20CT / 30CT after either zone is replaced', () => {
+  for (const startsFlame of [false, true]) {
+    const opts = { levels: [90], awake: [false, startsFlame], gauges: startsFlame ? [11, 0] : [0, 11] };
+    const withCast = (a, b) => run(teamOf([pater, oldKourei], [], { ...opts,
+      timeline: { stepOverrides: { 1: { actions: { 0: a, 1: b } } } },
+    }));
+    const p = withCast('EX2', 'EX1');
+    assert.equal(p.first.skGain, startsFlame ? 0 : 20);
+    assert.equal(p.live().charResults[0].skillTotalRate, startsFlame ? 2400 : 3000);
+    const k = withCast('EX1', 'EX2');
+    assert.equal(k.tl.steps[0].actions[1].executed, startsFlame ? 'EX2+' : 'EX2');
+    for (const n of [1, 2, 3, 4]) {
+      const ct = k.tl.steps[n - 1].totalCt;
+      for (const ev of [p.live(n), p.sync(n).manual]) {
+        assert.equal(ev.charResults[0].skillAtkBuff, ct >= 30 ? 0 : startsFlame ? 90 : 390);
+      }
+      for (const ev of [k.live(n), k.sync(n).manual]) {
+        assert.equal(ev.charResults[1].perEnemy[2].vulnPct, ct >= 20 ? 0 : startsFlame ? 32 : 12);
+      }
+    }
+    assert.equal(k.tl.steps[2].totalCt, 20);
+    assert.equal(p.tl.steps[3].totalCt, 30);
+  }
+});
+
+test('Only EX1 cast inside 焔界 discounts the next successful EX, including after replacement', () => {
+  for (const startsFlame of [false, true]) {
+    const { tl } = run(teamOf([pater, oldKourei], [], { levels: [60], awake: [false, startsFlame],
+      gauges: startsFlame ? [11, 0] : [0, 11], timeline: { stepOverrides: {
+        1: { actions: { 0: 'EX1', 1: 'EX1' } },
+        3: { actions: { 1: 'EX2' } }, 4: { actions: { 1: 'EX2' } },
+      } },
+    }));
+    assert.deepEqual(tl.steps.slice(0, 4).map(st => st.actions[1].spent), [90, 0, startsFlame ? 80 : 180, 180]);
+  }
+});
+
+test('Opening-zone order is shared by EX simulation and steady estimates for toggles and full gauges', () => {
+  for (const [keys, awake, gauges, flame] of [
+    [[pater, oldKourei], [], [0, 0], false],
+    [[pater, oldKourei], [false, true], [], true],
+    [[pater, oldKourei], [true, true], [], true],
+    [[oldKourei, pater], [true, true], [], false],
+    [[pater, oldKourei], [], [12, 12], true],
+    [[oldKourei, pater], [], [12, 12], false],
+  ]) {
+    const actions = keys.map(k => k === pater ? 'EX2' : 'EX1');
+    const s = teamOf(keys, actions, { awake, gauges, levels: keys.map(k => k === pater ? 90 : '') });
+    s.exLoop.steady.beats = [{ name: 'A', actions: actions.map((action, slotIdx) => ({ slotIdx, action })) }];
+    const { base, tl } = run(s);
+    const beat = analyzeSteadyLoop(db, s.teams[0], s.exLoop, base, s.raid).beats[0];
+    assert.equal(beat.actions[keys.indexOf(pater)].skGain, flame ? 0 : 20);
+    assert.equal(beat.actions[keys.indexOf(oldKourei)].spent, flame ? 0 : 90);
+    const act = tl.steps[0].actions[0];
+    assert.equal(Boolean(act.flameZoneAtCast), flame);
+    assert.equal(Boolean(act.inkZoneAtCast), !flame);
   }
 });
 

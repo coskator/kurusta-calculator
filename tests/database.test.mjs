@@ -3,6 +3,9 @@ import fs from 'node:fs';
 import test from 'node:test';
 import { APP_VERSION, DATA_DATE } from '../src/engine/constants.js';
 import { CHANGELOG_ENTRIES } from '../src/changelog.js';
+import { buildDbIndex } from '../src/engine/damageEngine.js';
+import { createDefaultState } from '../src/state.js';
+import { renderLibraryPage } from '../src/ui/raidLibView.js';
 
 const read = file => JSON.parse(fs.readFileSync(new URL('../' + file, import.meta.url), 'utf8'));
 const db = read('data/database.json');
@@ -126,4 +129,57 @@ test('Web-only mechanics, labels and case-sensitive Xmas IDs survive workbook re
   assert.equal(skills.get('クーシェン|空神メイド化計画|EX2').effects[0].durationCt, 30);
   assert.equal(skills.get('リーエン|皇妃に仕える剣|EX2').effects[0].condition, '@G炎N4/@MK_標的');
   assert.equal(skills.get('シスター|イクシリオン【チョコ】|アクティブ').effects[0].condition, '神族/水');
+});
+
+test('New Year Sisters keep the Lv10 notice, localized skill text, targeting and gated slots together', () => {
+  const source = read('data/new_sisters_20270101.json');
+  const cases = [
+    ['パテル【新春】', '帕提尔【新春】', '神族', 'ATK', '27010115'],
+    ['煌嶺【新春】', '煌岭【新春】', '魔族', 'SUP', '27010116'],
+  ];
+  assert.deepEqual(source.sisters.map(s => s.name), cases.map(c => c[0]));
+  for (const [name, zh, race, type, id] of cases) {
+    const row = source.sisters.find(r => r.name === name);
+    const s = db.sisters.find(r => r.name === name);
+    const team = skills.get('シスター|' + name + '|チームスキル');
+    const active = skills.get('シスター|' + name + '|アクティブ');
+    assert.equal(db.sources.newSisters20270101[name], row.notice);
+    assert.equal(new URL(row.notice).searchParams.get('info_id'), id);
+    assert.deepEqual([s.nameZh, s.attribute, s.race, s.type, s.chargeSpeed], [zh, '水', race, type, '']);
+    assert.equal(s.releaseDate.replaceAll('/', '-'), source.date);
+    assert.equal(s.trigger + 'に発動', row.trigger);
+    assert.equal(s.activeText, row.active);
+    assert.equal(s.passiveText, row.baseAtk + '/〔緑〕' + row.limitBreak + '\n' + row.passive + '\n〔赤〕' + row.awaken);
+    for (const [skill, field, label] of [[team, 'passive', row.teamSkill], [active, 'active', row.activeSkill]]) {
+      assert.equal(skill.skillName, label);
+      assert.equal(skill.fullText, s[field + 'Text']);
+      assert.equal(skill.zhText, s[field + 'Zh']);
+      assert.deepEqual(skill.loop, s[field + 'Loop']);
+      for (const e of skill.effects) assert.equal(e.condition, e.type === '易伤' ? '' : '水/' + race);
+    }
+    assert.deepEqual(team.effects.slice(0, 2).map(e => [e.slot, e.type, e.value]), [[1, '加攻', 100], [2, '属性伤害', 20]]);
+    const effects = active.effects.map(e => [e.slot, e.type, e.value, e.durationCt, e.refDefault]);
+    if (type === 'ATK') {
+      assert.equal(team.effects.length, 2);
+      assert.deepEqual(effects, [[1, '加攻', 150, 15, 1], [2, '暴伤', 10, 10, 1], [3, '加攻', 100, 15, 0]]);
+      assert.match(active.effects[2].caliber, /敌方眩晕槽归零累计次数≥5/);
+    } else {
+      const stack = team.effects[2];
+      assert.deepEqual([stack.slot, stack.type, stack.value, stack.refDefault, stack.cap], [3, '眩晕加算', 5, 0, 15]);
+      assert.equal(stack.caliber, '每数·累加型·自身のアクティブスキルが2回目以降');
+      assert.deepEqual(effects, [[1, '易伤', 3, 10, 1], [2, '加攻', 100, 15, 1]]);
+      assert.equal(active.range, '单体');
+      assert.equal(active.effects[0].caliber, '每数·異なるタイプの味方の数');
+    }
+  }
+});
+
+test('Cumulative skill search returns only Kourei’s passive for the New Year Sister', () => {
+  const state = createDefaultState();
+  Object.assign(state.library, { tab: 'skills', query: '煌岭【新春】', loopTag: 'cumulative' });
+  const html = renderLibraryPage({ state, dbIndex: buildDbIndex(db) });
+  assert.equal(html.split('class="lib-zh-text"').length - 1, 1);
+  assert.match(html, /煌嶺【新春】/);
+  assert.match(html, /📈累加型/);
+  assert.match(html, /自身のアクティブスキルが2回目以降/);
 });

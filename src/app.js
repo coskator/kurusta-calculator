@@ -179,6 +179,7 @@ export function bootApp(db) {
         syncedTarget: st.damage?.syncedTarget,
         overrides: st.exLoop?.timeline?.stepOverrides,
         inkAssumeInside: st.damage?.inkAssumeInside,
+        zonePriority: st.damage?.zonePriority,
         tn: st.damage?.enemyNotes,
         asp: st.damage?.autoSisterPassive,
         amc: st.damage?.autoRaidMechCut,
@@ -1197,6 +1198,7 @@ export function bootApp(db) {
         !hadPrevSynced &&
         !synced.notesRateOnly &&
         !synced.inkOnly &&
+        !synced.zoneOnly &&
         !synced.targetOnly &&
         !hasSyncedExtraHits
       ) {
@@ -1224,9 +1226,11 @@ export function bootApp(db) {
           if (src.syncedLily) dst.syncedLily = src.syncedLily;
           else delete dst.syncedLily;
           delete dst.syncedInk;
+          delete dst.inkInactive;
           if (src.inkLv != null) {
             dst.inkLv = src.inkLv;
             dst.inkFronts = src.inkFronts;
+            if (src.inkInactive) dst.inkInactive = true;
             if (src.syncedInk) dst.syncedInk = src.syncedInk;
           }
           if (src.renki != null) {
@@ -1268,6 +1272,7 @@ export function bootApp(db) {
       if (synced.sisterLabels.length > 0) parts.push(`Sister主动(${synced.sisterLabels.join('、')})`);
       if (synced.notesRateOnly) parts.push('逐敌ノーツ伤害');
       if (synced.inkOnly) parts.push('墨染快照');
+      if (synced.zoneOnly) parts.push('出手时的区域状态');
       if (synced.targetOnly) parts.push('本步攻击');
       if (parts.length === 0 && hasSyncedExtraHits) parts.push('当前步出手参数与追加攻击次数');
       const stepTag = synced.evalStep > 0 ? `第 #${synced.evalStep} 步 (T=${synced.evalCt}CT) ${synced.damageSnapshot.target} ` : '';
@@ -1907,14 +1912,20 @@ export function bootApp(db) {
         else if (f === 'inkFronts') {
           const raw = el.value.normalize('NFKC').trim();
           const fronts = raw.split(/[\s,、/]+/).map(Number);
-          if (!raw) dst.inkFronts = null;
-          else if (fronts.length === 5 && fronts.every((n) => Number.isInteger(n) && n >= 0 && n <= 20)) {
+          if (!raw) {
+            dst.inkFronts = null;
+            delete dst.inkInactive;
+          } else if (fronts.length === 5 && fronts.every((n) => Number.isInteger(n) && n >= 0 && n <= 20)) {
+            delete dst.inkInactive;
             dst.inkFronts = fronts;
             dst.inkLv = inkLevel(fronts);
           } else showToast('请输入五个 0～20 的整数，用空格或逗号隔开');
         } else {
           dst[f] = el.value === '' ? '' : clampBattleLevel(el.value);
-          if (f === 'inkLv') dst.inkFronts = null;
+          if (f === 'inkLv') {
+            dst.inkFronts = null;
+            delete dst.inkInactive;
+          }
         }
         render();
         return;
@@ -2219,6 +2230,7 @@ export function bootApp(db) {
           state.damage.slots[i].syncedExtraHitsMeta = null;
           state.damage.slots[i].stepExtraHits = {};
           Object.assign(state.damage.slots[i], { inkLv: '', inkFronts: null, renki: '', swordDance: false });
+          delete state.damage.slots[i].inkInactive;
           reconcileLegacyExtraHitsNotice(state);
         }
         if (state.exLoop?.members?.[i]) {
@@ -2259,6 +2271,7 @@ export function bootApp(db) {
           state.damage.slots[i].syncedExtraHitsMeta = null;
           state.damage.slots[i].stepExtraHits = {};
           Object.assign(state.damage.slots[i], { inkLv: '', inkFronts: null, renki: '', swordDance: false });
+          delete state.damage.slots[i].inkInactive;
           reconcileLegacyExtraHitsNotice(state);
         }
         if (state.exLoop?.members?.[i]) {
