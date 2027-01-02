@@ -3,7 +3,7 @@
 
 export const APP_AUTHOR = '科斯卡特';
 export const APP_AUTHOR_HANDLE = 'Coskat';
-export const APP_VERSION = '3.3.4';
+export const APP_VERSION = '3.4.0';
 export const DATA_DATE = '2027-01-01';
 
 export const ATTRIBUTES = ['炎', '水', '雷', '光', '闇'];

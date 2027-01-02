@@ -3209,7 +3209,8 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
   const evalStep = evalSt.step;
   const evalCt = evalSt.totalCt;
   const { enemyCountGlobal, defaultTargetNum, targetGlobalNum, targetClampedFrom, enemyNotes, targetNotes } =
-    resolveEnemyTargets(state.damage, { override: evalSt.targetOverride ?? evalSt.targetEnemy });
+    resolveEnemyTargets(evalSt.enemyNotes ? { ...state.damage, enemyNotes: evalSt.enemyNotes } : state.damage,
+      { override: evalSt.targetOverride ?? evalSt.targetEnemy });
   const dmg = { ...state.damage, targetNotes };
 
   // Action map on the evaluated step S
@@ -3477,7 +3478,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
   // and cast use-count injected for a specific cast moment
   const makeCastDmgCtx = (castRush, extra = null) => ({
     ...dmg,
-    targetNotes: enemyNotes[(extra?.castTarget ?? targetGlobalNum) - 1],
+    targetNotes: (extra?.castNotes ?? enemyNotes)[(extra?.castTarget ?? targetGlobalNum) - 1],
     enemyExGauge: sp.enemyExGauge,
     isTimelineMode: true,
     castExBefore: extra?.castExBefore ?? null,
@@ -4013,6 +4014,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
       phase,
       step: st.step,
       castTarget: ev.targetEnemy ?? st.targetEnemy,
+      castNotes: st.enemyNotes,
       castCt: st.totalCt,
       orderPos,
       castRush: ev.rushAtTrigger ?? (pre ? st.rushBefore : st.rushAfter) ?? 0,
@@ -4096,6 +4098,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
         phase: 'cast',
         step: st.step,
         castTarget: a.targetEnemy ?? st.targetEnemy,
+        castNotes: st.enemyNotes,
         castEnemyCount: a.enemyCount,
         castCt: st.totalCt,
         orderPos: a.orderPos != null ? a.orderPos : 0,
@@ -4131,7 +4134,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
         weaknessGrants.push({ step: st.step, castCt: st.totalCt, orderPos: a.orderPos != null ? a.orderPos : 0 });
       }
       if (slot.cardKey === 'ラファエロ|カリスマ藝術家' && a.executed.startsWith('EX2+')) {
-        for (const enemy of lilyWeakEnemies(a.executed, a.lilyEnemiesAtCast, enemyNotes, a.enemyCount ?? enemyCountGlobal)) {
+        for (const enemy of lilyWeakEnemies(a.executed, a.lilyEnemiesAtCast, st.enemyNotes ?? enemyNotes, a.enemyCount ?? enemyCountGlobal)) {
           weaknessGrants.push({ step: st.step, castCt: st.totalCt, orderPos: a.orderPos ?? 0, enemy });
         }
       }
@@ -4585,7 +4588,8 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
       const rushPct = calcRushPercent(rushVal);
       const critBuff = sumEffectAt('暴伤', i, moment);
       const gearCrit = s.equipInfo?.equipCritDmg || 0;
-      const critPct = ds.crit === '是' ? 150 + critBuff + accCrit + gearCrit : 100;
+      const critical = actObj?.critical ?? (ds.crit === '是');
+      const critPct = critical ? 150 + critBuff + accCrit + gearCrit : 100;
       const elemBuff = sumEffectAt('属性伤害', i, moment);
       const hasWeaknessGrantNow = weaknessGrants.some((wg) => {
         if (wg.enemy && wg.enemy !== enemy) return false;
@@ -4603,10 +4607,12 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
           : 100;
       const zone = moment.kind === 'unison' ? inkZone : actObj?.inkZoneAtCast;
       const coverage = resolveInkCoverage(zone, enemyNotes, enemy, dmg.inkAssumeInside);
-      // Unison can opt into stun independently of the leader's personal attack.
-      const inkBonus = ds.stun === '是' ? coverage.bonus : 0;
+      // The full simulation knows each enemy's status at impact. Quick mode
+      // keeps its original slot flag and independent unison overrides.
+      const stunned = evalSt.stunLanes?.[enemy - 1] ?? (ds.stun === '是');
+      const inkBonus = stunned ? coverage.bonus : 0;
       const stunBuff = sumEffectAt('眩晕加算', i, moment) + coverage.bonus;
-      const stunPct = ds.stun === '是' ? 200 + stunBuff + accStun : 100;
+      const stunPct = stunned ? 200 + stunBuff + accStun : 100;
       const boostPct = 100 + sumEffectAt('BOOST', i, moment);
       const indepMult = 100 + sumEffectAt('别枠乘算', i, moment);
       const indepTaken = 100 + sumEffectAt('别枠被伤', i, moment);
@@ -4621,7 +4627,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
     const nmM = calcMultsAt(normalMoment, liveNormalRush);
     const uniM = calcMultsAt(unisonMoment, evalSt.rushAfter ?? 0);
     const laneWeakness = weaknessGrants.some((wg) => wg.enemy && evalCt - wg.castCt < 1);
-    if (leaderIdx === i && (inkZone || laneWeakness)) {
+    if (leaderIdx === i && (inkZone || laneWeakness || evalSt.stunLanes)) {
       uniM.lanes = enemyNotes.map((_, k) => calcMultsAt(unisonMoment, evalSt.rushAfter ?? 0, k + 1));
     }
 
@@ -4634,7 +4640,8 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
     const { skillBaseRate, skillTotalRate, skillMin, skillExp, skillMax, perEnemy } = calculateSkillByEnemy({
       skill: s.activeSkill, skillRange, skillHits, rate, varBonus, tgtNum, enemyCount, enemyNotes,
       effAtk, otherMult: skM.otherMult, mechCut, enemyRed,
-      laneMults: actObj?.inkZoneAtCast || laneWeakness || actObj?.lilyEnemiesAtCast ? (k) => calcMultsAt(skillMoment, liveSkillRush, k) : null,
+      laneMults: actObj?.inkZoneAtCast || laneWeakness || actObj?.lilyEnemiesAtCast || evalSt.stunLanes
+        ? (k) => calcMultsAt(skillMoment, liveSkillRush, k) : null,
       lilyLanes: actObj?.lilyEnemiesAtCast,
       effectAt: (type, enemy) => sumEffectAt(type, i, skillMoment, enemy),
     });
@@ -4746,7 +4753,7 @@ function evaluateTimelineStepCore(dbIndex, state, timelineResult, targetStepNum)
         ? 50
         : 100;
 
-    const uStunChoice = ue.stun || '跟随领队';
+    const uStunChoice = evalSt.stunLanes ? '跟随领队' : (ue.stun || '跟随领队');
     const stunPct =
       uStunChoice === '跟随领队'
         ? leaderUniM.stunPct

@@ -4978,14 +4978,14 @@ function isMemberRaidRushAdv(member, advCond) {
   return false;
 }
 
-export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, raidConfig = null) {
+export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, raidConfig = null, battle = null) {
   const sisterProfile = extractSisterLoopProfile(team, dbIndex);
   const members = buildLoopMembers(dbIndex, team, loopConfig, damageEval, sisterProfile);
   const tl = (loopConfig && loopConfig.timeline) || {};
   const timeStopReady = Boolean(loopConfig && loopConfig.timeStopReady);
   const enableStepCtOverride = loopConfig?.showStepCt !== false;
 
-  const maxSteps = Math.max(5, Math.min(80, Number(tl.steps) || 16));
+  const maxSteps = battle ? battle.maxSteps : Math.max(5, Math.min(80, Number(tl.steps) || 16));
   const ctMode = tl.ctMode || 'max';
   const rocketStart = tl.rocketStart || 'PERFECT';
   const rocketAdv = ROCKET_START_ADVANCE[rocketStart] ?? 10;
@@ -6169,23 +6169,47 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
   const stateSignatures = new Map();
   const unisonWaiting = new Set();
 
+  // The full battle shares the same CT clock, buffs, unique states, EX and
+  // Sister pools. Enemy-only events consume time, never an ally command.
+  const field = battle && {
+    members, steps, positions, unisonWaiting, validIndices, charged, chargeUses,
+    sisterGauges, sisterMaxGauges, sisterProfile,
+    initCounters: { maxInitCounters, perSlot: resolvedInitCounters, sisterPriorTriggers },
+    states: formatUniqueStateAfter, ink: snapshotInk, flame: snapshotFlame,
+    hitExUp(i) {
+      const m = members[i], us = uniqueStates[i];
+      const awake = us?.active ? us.spec.whileActiveEffects : [];
+      const extra = awake.reduce((n, e) => n + (e.kind === 'self_ex_up' ? e.value : 0), m.extraExUpBuff);
+      return calcEffectiveExUp(m.baseExUp + m.sisterExUp, m.equipExUp,
+        buffs[i].reduce((n, b) => n + (b.kind === 'exUp' ? b.value : 0), extra));
+    },
+    get ct() { return totalCt; },
+    get ex() { return exGauge; },
+    set ex(value) { exGauge = Math.min(EX_GAUGE_MAX, Math.max(0, value)); },
+    get rush() { return rush; },
+    set rush(value) { rush = Math.max(0, value); },
+    get hpPct() { return partyHpPct; },
+    set hpPct(value) { partyHpPct = Math.min(300, Math.max(0, value)); },
+  };
+  if (battle) battle.start(field);
   for (let step = 1; step <= maxSteps; step++) {
     // 1. Advance time to next arrival (respecting per-CT movement speed bonuses like ヒルディオーネ《螺旋》 +1, クーシェン +2)
     // Units waiting at ACT bar (0CT) from a previous Unison command stay parked at 0CT while behind allies advance!
     const getStepSpeed = (idx) =>
-      1 + buffs[idx].filter((b) => b.kind === 'moveSpeedBonus').reduce((a, b) => a + (b.value || 0), 0);
+      battle?.blocked(idx) ? 0 : 1 + buffs[idx].filter((b) => b.kind === 'moveSpeedBonus').reduce((a, b) => a + (b.value || 0), 0);
     const stepSpeedsSnapshot = members.map((m, idx) => (m.valid ? getStepSpeed(idx) : 1));
     let dt = Infinity;
     for (const i of validIndices) {
       if (unisonWaiting.has(i) && positions[i] <= 0) continue;
       const spd = getStepSpeed(i);
-      const tArrive = positions[i] <= 0 ? 0 : Math.ceil(positions[i] / spd);
+      const tArrive = spd <= 0 ? Infinity : positions[i] <= 0 ? 0 : Math.ceil(positions[i] / spd);
       if (tArrive < dt) dt = tArrive;
     }
-    if (!Number.isFinite(dt)) {
+    if (!Number.isFinite(dt) && !battle) {
       unisonWaiting.clear();
       dt = 0;
     }
+    if (battle) dt = battle.nextDelta(field, dt);
     if (dt < 0) break;
 
     const hadUnisonWaiters = unisonWaiting.size > 0;
@@ -6203,7 +6227,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
     if (!zoneRemainingCt) activeZone = null;
     // Do not expire pre-battle initial buffs (e.g. 15CT Heal Drive) before step #1 even arrives;
     // advance global timed states on subsequent steps (step > 1) and keep 'always' Heal Drive permanently active.
-    if (step > 1) advanceGlobalTimedStates(dt);
+    if (step > 1 || battle) advanceGlobalTimedStates(dt);
     if (healDriveAlwaysOn && hdOwnerIdx != null) {
       healDriveRemainingCt = 999;
       healDriveOwnerIdx = hdOwnerIdx;
@@ -6326,11 +6350,16 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
       }
     }
     if (dt > 0) advanceFestivePresents(dt);
+    if (battle && !battle.arrive(field, dt, step)) {
+      if (battle.ended) break;
+      step--;
+      continue;
+    }
     unisonWaiting.clear();
 
     const posBefore = positions.map((p) => (p == null ? null : p));
     let arrived = validIndices.filter((i) => positions[i] === 0);
-    const ovr = stepOverrides[step] || {};
+    const ovr = battle ? battle.order(field, step) : stepOverrides[step] || {};
     const targetOverride = parseEnemyTarget(ovr.target);
     const targetEnemy = Math.min(enemyCountGlobal, targetOverride ?? defaultTargetNum);
     const inkTarget = Math.min(targetEnemy, actorEnemyCounts[inkOwner] ?? enemyCountGlobal);
@@ -6821,6 +6850,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
         warnings,
         _hasShortfall: false,
       });
+      if (battle) battle.finish(field, steps.at(-1), ovr);
       continue;
     }
 
@@ -6892,6 +6922,8 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
       const m = members[i];
       const planned = plannedMap[i];
       const actorTarget = Math.min(targetEnemy, actorEnemyCounts[i]);
+      const normalRushProc = battle ? m.enchantNormalRushProb > 0 && Boolean(ovr.normalRush?.[i]) : m.enchantNormalRush;
+      const critical = battle ? Boolean(ovr.crit?.[i]) : true;
       let executed = selectedActionMap[i];
       const us = uniqueStates[i];
       const wasAwakeAtCast = Boolean(us && us.active);
@@ -7104,11 +7136,13 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
         exAfterCost = exGauge;
         consumeOneChargeAction(i);
         didNormalAttack = true;
-        hadCritAttack = true;
-        markSisterTrigger('crit_attack');
+        if (critical) {
+          hadCritAttack = true;
+          markSisterTrigger('crit_attack');
+        }
         if (isMemberRaidAdvNow(i)) {
           const rushBeforeNormal = rush;
-          rush += (1 + normalRushBonus + (m.enchantNormalRush ? 1 : 0)) * (hasRushDouble ? 2 : 1);
+          rush += (1 + normalRushBonus + (normalRushProc ? 1 : 0)) * (hasRushDouble ? 2 : 1);
           if (Math.floor(rush / 30) > Math.floor(rushBeforeNormal / 30)) markSisterTrigger('rush_30');
         }
         resolvePendingExRefunds(i);
@@ -8228,6 +8262,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
         rushAtSkill: executed !== '普攻' && executed !== '蓄力' && executed !== '待機' ? rushAtSkill : rush,
         wasAwakeAtCast,
         ...(inkOwner >= 0 ? { inkZoneAtCast, inkLvAtCast, inkTarget } : {}),
+        ...(battle ? { critical, normalRushProc: Boolean(didNormalAttack && normalRushProc && isMemberRaidAdvNow(i)) } : {}),
         flameZoneAtCast,
         ...(renkiAtCast != null ? { renkiAtCast, renkiAfterSkill: us.renki, swordDanceAfterSkill: us.active } : {}),
         wasGodAtCast,
@@ -8369,7 +8404,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
       } else if (cr.kind === 'any_ally_action') {
         delta = actionLogs.filter((a) => a.executed !== '待機').length;
       } else if (cr.kind === 'self_normal_crit') {
-        if (actionLogs.some((a) => a.slotIdx === ui && a.executed !== '蓄力' && a.executed !== '待機')) delta = 1;
+        if (actionLogs.some((a) => a.slotIdx === ui && a.critical !== false && a.executed !== '蓄力' && a.executed !== '待機')) delta = 1;
       } else if (cr.kind === 'self_charged_normal') {
         if (wasChargedMap[ui] && actionLogs.some((a) => a.slotIdx === ui && a.executed !== '蓄力' && a.executed !== '待機')) delta = 1;
       } else if (cr.kind === 'self_normal_or_other_charged') {
@@ -8715,6 +8750,7 @@ export function simulateTimeline(dbIndex, team, loopConfig, damageEval = null, r
       _hasShortfall: stepHasShortfall,
     };
     steps.push(stepRecord);
+    if (battle) battle.finish(field, stepRecord, ovr);
 
     // Strict sustained 1CT convergence check across the full candidate cycle (prevIdx+1 .. current):
     // 1) Every step in the cycle must be 1CT (dt === 1) and non-wait with zero EX shortfalls

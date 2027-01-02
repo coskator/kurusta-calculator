@@ -357,8 +357,46 @@ export function createDefaultSkillSpecialState() {
   };
 }
 
+export function fullTeamInputs(team) {
+  const { name, members, sister1, sister2, autoBaseStats = true, useStandardEquip = true } = team;
+  return { name, members, sister1, sister2, autoBaseStats, useStandardEquip };
+}
+
+// Plans are saved inputs, never a team workspace or a computed timeline.
+// Taking only these keys also prevents recursive copies after a backup import.
+export function normalizeFullBattle(raw) {
+  const plans = [];
+  const list = (items, max, check = isPlainObject) => Array.isArray(items) && items.length <= max && items.every(check);
+  const five = items => list(items, 5) && items.length === 5;
+  const slots = items => Array.isArray(items) && items.length === 5;
+  const command = row => isPlainObject(row) && (!row.all || typeof row.all === 'string') &&
+    ['actions', 'returnCt', 'crit', 'normalRush', 'push'].every(k => row[k] == null || isPlainObject(row[k]) || Array.isArray(row[k])) &&
+    Object.values(row.actions || {}).every(v => v == null || typeof v === 'string');
+  let active = 0;
+  for (const [index, entry] of (Array.isArray(raw?.plans) ? raw.plans : []).entries()) {
+    const b = entry?.battle, tl = entry?.exLoop?.timeline;
+    if (!isPlainObject(b) || !five(entry.team?.members) || !five(entry.exLoop?.members) ||
+        !five(entry.damage?.slots) || !five(entry.damage.unison?.enemies) ||
+        !isPlainObject(tl) || !slots(tl.initPositions) || !slots(tl.defaultActions) ||
+        !tl.defaultActions.every(v => typeof v === 'string') || !isPlainObject(tl.stepOverrides) ||
+        !Object.values(tl.stepOverrides).every(command) || !list(b.opening, 20, command) ||
+        !list(b.events, 256) || !list(b.gates, 2) || !five(b.enemies) || !slots(b.rolls) ||
+        !slots(b.weights) || !slots(b.critRates) || !isPlainObject(b.watch) ||
+        (b.filter != null && !Array.isArray(b.filter?.chargeSlots)) ||
+        !isPlainObject(entry.raid) || !isPlainObject(entry.score)) continue;
+    if (index === Number(raw?.active)) active = plans.length;
+    plans.push({
+      name: String(entry.name || `方案 ${plans.length + 1}`).slice(0, 48),
+      team: fullTeamInputs(entry.team),
+      damage: entry.damage, exLoop: entry.exLoop, raid: entry.raid, score: entry.score, battle: entry.battle,
+    });
+  }
+  return { mode: raw?.mode === 'full' && plans.length ? 'full' : 'quick', active, plans };
+}
+
 export function createDefaultTeamWorkspace() {
   return {
+    fullBattle: normalizeFullBattle(),
     damage: createDefaultDamageState(),
     skillRecords: [],
     skillSpecial: createDefaultSkillSpecialState(),
@@ -450,6 +488,7 @@ function sanitizeTeamWorkspace(rawWs, rawSrcForCompat = null) {
   const defWs = createDefaultTeamWorkspace();
   const src = isPlainObject(rawWs) ? rawWs : {};
   const ws = {
+    fullBattle: normalizeFullBattle(src.fullBattle),
     damage: isPlainObject(src.damage) ? deepMergeDefaults(defWs.damage, src.damage) : defWs.damage,
     skillRecords: Array.isArray(src.skillRecords)
       ? src.skillRecords.filter(isPlainObject).slice(0, 30).map(normalizeSkillRecordEntry)
@@ -583,6 +622,7 @@ export function captureActiveTeamWorkspace(state) {
   const team = state.teams[state.activeTeamIndex];
   if (!team || typeof team !== 'object') return;
   team.workspace = clonePlain({
+    fullBattle: state.fullBattle,
     damage: state.damage,
     skillRecords: state.skillRecords,
     skillSpecial: state.skillSpecial,
@@ -594,6 +634,7 @@ export function captureActiveTeamWorkspace(state) {
 
 function applyWorkspaceToTopLevel(state, ws) {
   const clean = clonePlain(ws);
+  state.fullBattle = clean.fullBattle;
   state.damage = clean.damage;
   state.skillRecords = clean.skillRecords;
   state.skillSpecial = clean.skillSpecial;
@@ -632,6 +673,8 @@ export function switchActiveTeam(state, nextTeamIndex, dbIndex = null) {
 export function resetActiveTeamWorkspace(state) {
   if (!state || !Array.isArray(state.teams)) return;
   const fresh = createDefaultTeamWorkspace();
+  // Clearing the quick formation must leave its independent battle plans intact.
+  fresh.fullBattle = normalizeFullBattle(state.fullBattle);
   applyWorkspaceToTopLevel(state, fresh);
   const team = state.teams[state.activeTeamIndex];
   if (team) {
@@ -850,6 +893,7 @@ export function createDefaultState() {
     activeTeamIndex: 0,
     teams,
     cardEnchants,
+    fullBattle: initWs.fullBattle,
     damage: initWs.damage,
     skillRecords: initWs.skillRecords,
     skillSpecial: initWs.skillSpecial,
@@ -976,6 +1020,7 @@ export function validateV3StateStructure(raw) {
 // Sanitize a merged state so every fixed-length array and index is guaranteed valid for rendering
 function sanitizeMergedState(def, merged, rawSrc = null) {
   const out = merged;
+  out.fullBattle = normalizeFullBattle(rawSrc?.fullBattle ?? rawSrc?.teams?.[rawSrc?.activeTeamIndex]?.workspace?.fullBattle);
   if (!Array.isArray(out.teams) || out.teams.length === 0) out.teams = def.teams;
   out.teams = out.teams.map((tm, ti) => {
     const baseTeam = def.teams[ti] || createEmptyTeam(`阵容${ti + 1}`);

@@ -126,6 +126,12 @@ export function resolveRaidRowLeaderSlot(row, slots, actingSet = null) {
   return -1;
 }
 
+// Standalone event evaluation shares exactly the same cut rules as the planner.
+export function evaluateTimelineRaidCut(dbIndex, damageEval, raidState, members, step) {
+  const row = buildSingleTimelineRaidRow(dbIndex, members, step, step.totalCt);
+  return evaluateSingleRaidRowCut(dbIndex, damageEval.partyMeta.slots, raidState, row);
+}
+
 function evaluateSingleRaidRowCut(dbIndex, slots, raidState, row) {
   const enemies = Math.max(1, Math.min(5, Number(raidState?.enemies) || 5));
   const subAttrs = raidState?.subAttr || ['', '', '', '', ''];

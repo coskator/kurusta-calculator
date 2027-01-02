@@ -1,12 +1,12 @@
 {
   "name": "kurusta-calculator",
-  "version": "3.3.4",
+  "version": "3.4.0",
   "private": true,
   "type": "module",
   "description": "クルスタ伤害计算器 — 原生 Web / 单文件离线伤害、EX 循环排轴与总力战计算器",
   "scripts": {
     "build": "node tools/build.mjs",
-    "test": "node --test tests/engine.test.mjs tests/gear-timeline.test.mjs tests/database.test.mjs tests/sister-picker.test.mjs tests/balance-damage.test.mjs tests/balance-loop.test.mjs tests/newcards-20270101.test.mjs tests/new-year-sisters.test.mjs tests/ink-stun.test.mjs tests/ink-target.test.mjs tests/ex-axis-export.test.mjs"
+    "test": "node --test tests/engine.test.mjs tests/gear-timeline.test.mjs tests/database.test.mjs tests/sister-picker.test.mjs tests/balance-damage.test.mjs tests/balance-loop.test.mjs tests/newcards-20270101.test.mjs tests/new-year-sisters.test.mjs tests/ink-stun.test.mjs tests/ink-target.test.mjs tests/ex-axis-export.test.mjs tests/full-battle.test.mjs"
   },
   "engines": {
     "node": ">=20.0.0"

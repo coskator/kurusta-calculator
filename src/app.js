@@ -41,6 +41,7 @@ import {
   upgradeLegacyCardEnchants,
 } from './state.js';
 import { renderExLoopPage, renderExTracePopoverHtml } from './ui/exLoopView.js';
+import { createFullBattleUi, renderAxisModeSwitch } from './ui/fullBattleView.js';
 import { closeExAxisExportModal, openExAxisExportModal } from './ui/exAxisExport.js';
 import { closeSisterPicker, openSisterPicker } from './ui/sisterPicker.js';
 import { bindSearchInput } from './ui/searchInput.js';
@@ -65,6 +66,7 @@ export function bootApp(db) {
   let toastTimer = null;
 
   const rootEl = document.getElementById('app');
+  const fullUi = createFullBattleUi(dbIndex, () => state, render, persistState, showToast);
 
   function showToast(msg) {
     let el = document.getElementById('toast-box');
@@ -289,12 +291,13 @@ export function bootApp(db) {
 
     const baseDamageEval = evaluateDamage(dbIndex, state);
     const activeTeamForTl = state.teams[state.activeTeamIndex] || state.teams[0];
-    if (state.activePage !== 'exloop' || (state.exLoop.subTab || 'timeline') !== 'timeline' || inkPickerTeam !== activeTeamForTl) {
+    const fullMode = state.activePage === 'exloop' && state.fullBattle?.mode === 'full';
+    if (fullMode || state.activePage !== 'exloop' || (state.exLoop.subTab || 'timeline') !== 'timeline' || inkPickerTeam !== activeTeamForTl) {
       inkPickerTeam = null;
     }
     let timelineForDamage = null;
     let damageEval = baseDamageEval;
-    if (state.damage.sourceMode === 'timeline') {
+    if (!fullMode && state.damage.sourceMode === 'timeline') {
       timelineForDamage = simulateTimeline(dbIndex, activeTeamForTl, state.exLoop, baseDamageEval, state.raid);
       damageEval = evaluateTimelineDamage(dbIndex, state, timelineForDamage, state.damage.timelineEvalStep, {
         includeStepSummaries: state.activePage === 'damage',
@@ -329,7 +332,7 @@ export function bootApp(db) {
     let pageHtml = '';
     switch (state.activePage) {
       case 'exloop':
-        pageHtml = renderExLoopPage(ctx);
+        pageHtml = renderAxisModeSwitch(state) + (fullMode ? fullUi.page(ctx) : renderExLoopPage(ctx));
         break;
       case 'damage':
         pageHtml = renderDamagePage(ctx);
@@ -629,6 +632,7 @@ export function bootApp(db) {
     }
     const btn = ev.target.closest('button');
     if (!btn) return;
+    if (fullUi.click(btn)) return;
 
     if (btn.id === 'btn-tl-ink-picker') {
       inkPickerTeam = inkPickerTeam ? null : state.teams[state.activeTeamIndex];
@@ -1567,6 +1571,7 @@ export function bootApp(db) {
   // Unified Change Handler
   rootEl.addEventListener('change', (ev) => {
     const el = ev.target;
+    if (fullUi.change(el)) return;
     if (el.dataset.gearSlot != null) {
       const slot = Number(el.dataset.gearSlot);
       const team = state.teams[state.activeTeamIndex];
